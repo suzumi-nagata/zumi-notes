@@ -58,6 +58,58 @@ class StylusPalmTest {
         return ev
     }
 
+    private fun multiEvent(
+        action: Int,
+        downTime: Long,
+        time: Long,
+        vararg pointers: Pair<Int, Pair<Float, Float>>,
+    ): MotionEvent {
+        val props = Array(pointers.size) { i ->
+            MotionEvent.PointerProperties().apply {
+                id = pointers[i].first
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            }
+        }
+        val coords = Array(pointers.size) { i ->
+            MotionEvent.PointerCoords().apply {
+                x = pointers[i].second.first
+                y = pointers[i].second.second
+                pressure = 1f
+                size = 1f
+            }
+        }
+        return MotionEvent.obtain(
+            downTime, time, action, pointers.size, props, coords,
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
+        )
+    }
+
+    @Test
+    fun twoFingerPinchZoomsEvenInTwoFingerOnlyMode() {
+        val view = createView()
+        view.twoFingerOnly = true
+        view.drawWithFinger = true
+        val minScale = view.scaleForTest()
+        val t0 = SystemClock.uptimeMillis()
+        val down = MotionEvent.ACTION_DOWN
+        val pDown = MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        val pUp = MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        send(
+            view,
+            multiEvent(down, t0, t0, 0 to (400f to 500f)),
+            multiEvent(pDown, t0, t0 + 10, 0 to (400f to 500f), 1 to (600f to 500f)),
+            multiEvent(MotionEvent.ACTION_MOVE, t0, t0 + 20, 0 to (350f to 500f), 1 to (650f to 500f)),
+            multiEvent(MotionEvent.ACTION_MOVE, t0, t0 + 30, 0 to (250f to 500f), 1 to (750f to 500f)),
+            multiEvent(pUp, t0, t0 + 40, 0 to (250f to 500f)),
+            multiEvent(MotionEvent.ACTION_UP, t0, t0 + 50, 0 to (250f to 500f)),
+        )
+        assertEquals(0, view.annotationCountForTest())
+        assertTrue(
+            "pinch should zoom in: scale=${view.scaleForTest()} min=$minScale",
+            view.scaleForTest() > minScale * 1.4f,
+        )
+    }
+
     @Test
     fun stylusDrawsWhenFingerDrawingIsDisabled() {
         val view = createView()
@@ -98,6 +150,52 @@ class StylusPalmTest {
         // Stylus ended at screen x=500. The palm reached x=850 and must not have been drawn.
         val scale = 1000f / PdfStore.A4_WIDTH
         assertTrue("stroke should stay near the stylus path, maxX=$maxX", maxX < 600f / scale)
+    }
+
+    @Test
+    fun twoFingerOnlyIgnoresSingleFingerForDrawingAndScrolling() {
+        val view = createView()
+        view.twoFingerOnly = true
+        view.drawWithFinger = true
+        val t0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_DOWN, 150f, 300f, t0, t0),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 150f, 500f, t0, t0 + 16),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 150f, 800f, t0, t0 + 32),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_UP, 150f, 800f, t0, t0 + 48),
+        )
+        assertEquals(0, view.annotationCountForTest())
+        assertEquals(0f, view.scrollYForTest())
+
+        // The stylus still draws normally in two-finger mode.
+        val s0 = t0 + 100
+        send(
+            view,
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN, 300f, 300f, s0, s0),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 400f, 380f, s0, s0 + 16),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_UP, 400f, 380f, s0, s0 + 32),
+        )
+        assertEquals(1, view.annotationCountForTest())
+        assertEquals(AnnotationType.PEN, view.annotationsForTest().single().type)
+    }
+
+    @Test
+    fun singleFingerScrollsPageWhenTwoFingerModeIsOff() {
+        val view = createView()
+        view.twoFingerOnly = false
+        view.drawWithFinger = false
+        val t0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_DOWN, 500f, 900f, t0, t0),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 500f, 800f, t0, t0 + 16),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 500f, 600f, t0, t0 + 32),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 500f, 400f, t0, t0 + 48),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_UP, 500f, 400f, t0, t0 + 64),
+        )
+        assertEquals(0, view.annotationCountForTest())
+        assertTrue("expected the page to scroll down, scrollY=${view.scrollYForTest()}", view.scrollYForTest() < 0f)
     }
 
     @Test

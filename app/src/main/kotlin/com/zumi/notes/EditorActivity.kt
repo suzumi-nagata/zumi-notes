@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -134,12 +135,15 @@ class EditorActivity : ComponentActivity() {
         noteUri = intent.data
         val name = intent.getStringExtra(EXTRA_NAME) ?: "Note"
         val fingerDraw = intent.getBooleanExtra(EXTRA_FINGER_DRAW, false)
+        val twoFingerSaved = getSharedPreferences(EDITOR_PREFS, MODE_PRIVATE)
+            .getBoolean(PREF_TWO_FINGER, false)
         setContent {
             ZumiTheme {
                 EditorRoot(
                     uri = noteUri,
                     name = name,
                     initialFingerDraw = fingerDraw,
+                    initialTwoFingerOnly = twoFingerSaved,
                     onViewCreated = { canvasView = it },
                     onExit = { finish() },
                 )
@@ -160,6 +164,8 @@ class EditorActivity : ComponentActivity() {
     companion object {
         const val EXTRA_NAME = "note_name"
         const val EXTRA_FINGER_DRAW = "finger_draw"
+        private const val EDITOR_PREFS = "zumi_editor"
+        private const val PREF_TWO_FINGER = "two_finger_only"
 
         fun intent(context: Context, uri: Uri, name: String, fingerDraw: Boolean = false): Intent =
             Intent(context, EditorActivity::class.java)
@@ -180,6 +186,7 @@ private fun EditorRoot(
     uri: Uri?,
     name: String,
     initialFingerDraw: Boolean,
+    initialTwoFingerOnly: Boolean,
     onViewCreated: (NoteCanvasView) -> Unit,
     onExit: () -> Unit,
 ) {
@@ -213,6 +220,7 @@ private fun EditorRoot(
             loaded = s.loaded,
             bytes = s.bytes,
             initialFingerDraw = initialFingerDraw,
+            initialTwoFingerOnly = initialTwoFingerOnly,
             onViewCreated = onViewCreated,
             onExit = onExit,
         )
@@ -261,6 +269,7 @@ private fun EditorScreen(
     loaded: LoadedNote,
     bytes: ByteArray,
     initialFingerDraw: Boolean,
+    initialTwoFingerOnly: Boolean,
     onViewCreated: (NoteCanvasView) -> Unit,
     onExit: () -> Unit,
 ) {
@@ -278,6 +287,7 @@ private fun EditorScreen(
     var penSizeIndex by remember { mutableIntStateOf(1) }
     var markerSizeIndex by remember { mutableIntStateOf(1) }
     var drawWithFinger by remember { mutableStateOf(initialFingerDraw) }
+    var twoFingerOnly by remember { mutableStateOf(initialTwoFingerOnly && !initialFingerDraw) }
     var showBoundaries by remember { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
     var toolbarHeightPx by remember { mutableIntStateOf(0) }
@@ -292,6 +302,35 @@ private fun EditorScreen(
         Tool.HIGHLIGHTER -> MARKER_WIDTHS[markerSizeIndex]
         Tool.UNDERLINE, Tool.STRIKEOUT, Tool.SQUIGGLY -> markupWidthFor(PEN_WIDTHS[penSizeIndex])
         else -> PEN_WIDTHS[penSizeIndex]
+    }
+
+    fun persistTwoFinger(value: Boolean) {
+        context.getSharedPreferences("zumi_editor", Context.MODE_PRIVATE)
+            .edit().putBoolean("two_finger_only", value).apply()
+    }
+
+    fun toggleTwoFingerMode() {
+        menuOpen = false
+        val next = !twoFingerOnly
+        twoFingerOnly = next
+        if (next) drawWithFinger = false
+        persistTwoFinger(next)
+        scope.launch {
+            snackbar.showSnackbar(
+                if (next) "Two-finger mode on — use two fingers to move or zoom"
+                else "Two-finger mode off"
+            )
+        }
+    }
+
+    fun toggleFingerDraw() {
+        menuOpen = false
+        val next = !drawWithFinger
+        drawWithFinger = next
+        if (next && twoFingerOnly) {
+            twoFingerOnly = false
+            persistTwoFinger(false)
+        }
     }
 
     fun exitWithSave() {
@@ -314,10 +353,11 @@ private fun EditorScreen(
 
     BackHandler(enabled = true) { exitWithSave() }
 
-    LaunchedEffect(selectedTool, activeColor, activeWidth, drawWithFinger, showBoundaries, canvas) {
+    LaunchedEffect(selectedTool, activeColor, activeWidth, drawWithFinger, twoFingerOnly, showBoundaries, canvas) {
         val v = canvas ?: return@LaunchedEffect
         v.setTool(selectedTool, activeColor, activeWidth)
         v.drawWithFinger = drawWithFinger
+        v.twoFingerOnly = twoFingerOnly
         v.showBoundaries = showBoundaries
     }
 
@@ -336,11 +376,13 @@ private fun EditorScreen(
             ui = ui,
             showBoundaries = showBoundaries,
             drawWithFinger = drawWithFinger,
+            twoFingerOnly = twoFingerOnly,
             menuOpen = menuOpen,
             onMenuOpenChange = { menuOpen = it },
             onBack = { exitWithSave() },
             onToggleBoundaries = { showBoundaries = !showBoundaries; menuOpen = false },
-            onToggleFinger = { drawWithFinger = !drawWithFinger; menuOpen = false },
+            onToggleTwoFinger = { toggleTwoFingerMode() },
+            onToggleFinger = { toggleFingerDraw() },
             onFitWidth = { canvas?.fitWidth(resetScroll = false); menuOpen = false },
             onRetrySave = { canvas?.saveNow() },
         )
@@ -351,6 +393,7 @@ private fun EditorScreen(
                         v.onUiState = { ui = it }
                         v.bottomInsetPx = with(density) { 150.dp.toPx() }
                         v.drawWithFinger = drawWithFinger
+                        v.twoFingerOnly = twoFingerOnly
                         v.showBoundaries = showBoundaries
                         v.load(uri, loaded, bytes)
                         canvas = v
@@ -399,10 +442,12 @@ private fun EditorTopBar(
     ui: EditorUiState,
     showBoundaries: Boolean,
     drawWithFinger: Boolean,
+    twoFingerOnly: Boolean,
     menuOpen: Boolean,
     onMenuOpenChange: (Boolean) -> Unit,
     onBack: () -> Unit,
     onToggleBoundaries: () -> Unit,
+    onToggleTwoFinger: () -> Unit,
     onToggleFinger: () -> Unit,
     onFitWidth: () -> Unit,
     onRetrySave: () -> Unit,
@@ -445,6 +490,20 @@ private fun EditorTopBar(
                     )
                 }
             }
+            IconButton(onClick = onToggleTwoFinger) {
+                Box(
+                    Modifier.size(36.dp).clip(RoundedCornerShape(11.dp))
+                        .background(if (twoFingerOnly) VermilionSoft else Color.Transparent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.PanTool,
+                        contentDescription = if (twoFingerOnly) "Two-finger mode on" else "Two-finger mode off",
+                        tint = if (twoFingerOnly) Vermilion else Muted,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
             if (ui.endless) {
                 IconButton(onClick = onToggleBoundaries) {
                     Box(
@@ -475,6 +534,13 @@ private fun EditorTopBar(
                             onClick = onToggleBoundaries,
                         )
                     }
+                    DropdownMenuItem(
+                        text = { Text("Two-finger pan & zoom") },
+                        leadingIcon = {
+                            if (twoFingerOnly) Icon(Icons.Outlined.Check, contentDescription = null, tint = Vermilion)
+                        },
+                        onClick = onToggleTwoFinger,
+                    )
                     DropdownMenuItem(
                         text = { Text("Draw with finger") },
                         leadingIcon = {

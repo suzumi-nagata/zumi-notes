@@ -20,6 +20,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.OverScroller
 import com.zumi.notes.model.AnnotationType
 import com.zumi.notes.model.Geometry
@@ -109,6 +110,14 @@ class NoteCanvasView @JvmOverloads constructor(
     private var activeColor: Int = 0x1F2430
     private var activeWidth: Float = 2.4f
 
+    /** When true, single-finger touches never pan, zoom or select; two fingers are required. */
+    var twoFingerOnly: Boolean = false
+        set(value) {
+            field = value
+            if (value) invalidate()
+        }
+    private val touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop
+
     // ---------------------------------------------------------------- save state
     private var saveStatus: SaveStatus = SaveStatus.SAVED
     private var lastError: String? = null
@@ -147,6 +156,10 @@ class NoteCanvasView @JvmOverloads constructor(
     private var lastSpan = 0f
     private var lastPointerCount = 0
     private var gestureHadMulti = false
+    private var gestureBlockSingleFinger = false
+    private var panSlopReached = false
+    private var slopAccum = 0f
+    private var suppressPageRendering = false
     private var velocityTracker: VelocityTracker? = null
     private var overscrollPull = 0f
     private var hoverPoint: Pt? = null
@@ -166,6 +179,13 @@ class NoteCanvasView @JvmOverloads constructor(
         strokeWidth = 1f
     }
     private val shadowPaint = Paint().apply { color = 0x26000000; style = Paint.Style.FILL }
+    private val placeholderLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
+    private val placeholderDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xFF8C94A0.toInt()
+    }
     private val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -255,7 +275,6 @@ class NoteCanvasView @JvmOverloads constructor(
         savedPageCount = loaded.metrics.pages.size
         hoverPoint = null
         interaction = Interaction.NONE
-        renderer.clearCache()
         renderer.setDocument(bytes)
         if (width > 0 && height > 0) {
             fitted = true
@@ -348,6 +367,8 @@ class NoteCanvasView @JvmOverloads constructor(
     /** Test hooks used by instrumentation tests. */
     fun annotationCountForTest(): Int = annotations.size
     fun annotationsForTest(): List<NoteAnnotation> = annotations.toList()
+    fun scrollYForTest(): Float = scrollY
+    fun scaleForTest(): Float = scale
 
     private fun isClean(): Boolean =
         saveStatus == SaveStatus.SAVED && !saveInFlight && changeCounter == savedCounter && metrics.pages.size == savedPageCount
@@ -453,27 +474,74 @@ class NoteCanvasView @JvmOverloads constructor(
         val visibleRight = (w - offsetX) / scale
 
         // Base PDF pages.
+        val visiblePages = ArrayList<PageInfo>(2)
         for (page in metrics.pages) {
             val r = pageScreenRect(page)
-            if (r.bottom < 0f || r.top > h) continue
+            if (r.bottom >= 0f && r.top <= h) visiblePages.add(page)
+        }
+        // Prefetch neighbouring pages only when their bitmaps still fit comfortably in the
+        // cache alongside the visible ones. Without this budget check, large zoomed-in bitmaps
+        // (up to ~23 MB each) would evict the visible page every time a neighbour finished
+        // rendering, making the page flash continuously at high zoom.
+        val visibleRenderable = visiblePages.filter { it.index < renderPageCount }
+        val prefetchPages = ArrayList<Int>(2)
+        if (!suppressPageRendering && visibleRenderable.isNotEmpty()) {
+            var usedBytes = 0L
+            for (pg in visibleRenderable) usedBytes += bitmapBytesFor(pg)
+            val firstIdx = visibleRenderable.first().index
+            val lastIdx = visibleRenderable.last().index
+            val candidates = ArrayList<Int>(2)
+            if (lastIdx + 1 < renderPageCount) candidates.add(lastIdx + 1)
+            if (firstIdx - 1 >= 0) candidates.add(firstIdx - 1)
+            val budget = PdfPageRenderer.CACHE_BUDGET_BYTES - PREFETCH_RESERVE_BYTES
+            for (idx in candidates) {
+                if (prefetchPages.size >= 2) break
+                val pg = metrics.pages.getOrNull(idx) ?: continue
+                if (pg.index >= renderPageCount) continue
+                val bytes = bitmapBytesFor(pg)
+                if (usedBytes + bytes <= budget) {
+                    prefetchPages.add(idx)
+                    usedBytes += bytes
+                }
+            }
+        }
+        val wantedPages = LinkedHashSet<Int>()
+        for (page in visiblePages) wantedPages.add(page.index)
+        wantedPages.addAll(prefetchPages)
+        renderer.setPriorityPages(wantedPages)
+        if (suppressPageRendering) renderer.clearPending()
+
+        for (page in visiblePages) {
+            val r = pageScreenRect(page)
             if (mode == NoteMode.PAGED) {
                 canvas.drawRect(r.left + 3f * density, r.top + 4f * density, r.right + 3f * density, r.bottom + 4f * density, shadowPaint)
             }
             if (page.index >= renderPageCount) {
-                canvas.drawRect(r, whitePaint)
+                drawPaperPlaceholder(canvas, r, page)
                 continue
             }
-            val targetW = (page.width * scale).roundToInt()
-            val rw = (((targetW + 31) / 32) * 32).coerceIn(256, MAX_RENDER_WIDTH)
-            val rh = max(1, (rw * page.height / page.width).roundToInt())
-            val bmp: Bitmap? = renderer.request(page.index, rw, rh)
+            val (rw, rh) = renderSizeFor(page)
+            val bmp: Bitmap? = if (suppressPageRendering) {
+                // While pinching, keep showing whatever resolution we already have; rendering
+                // resumes once the gesture finishes.
+                renderer.bestCached(page.index)
+            } else {
+                renderer.request(page.index, rw, rh)
+            }
             if (bmp != null) {
                 canvas.drawBitmap(bmp, null, r, pagePaint)
             } else {
-                canvas.drawRect(r, whitePaint)
+                drawPaperPlaceholder(canvas, r, page)
             }
             if (mode == NoteMode.PAGED) {
                 canvas.drawRect(r, pageBorderPaint)
+            }
+        }
+        if (!suppressPageRendering) {
+            for (idx in prefetchPages) {
+                val pg = metrics.pages.getOrNull(idx) ?: continue
+                val (rw, rh) = renderSizeFor(pg)
+                renderer.request(pg.index, rw, rh) // prefetch, bitmap picked up on the next draw
             }
         }
 
@@ -536,6 +604,88 @@ class NoteCanvasView @JvmOverloads constructor(
             canvas.drawCircle(hv.x, hv.y, 5f * density, cursorRingPaint)
             canvas.drawCircle(hv.x, hv.y, 1.8f * density, cursorDotPaint)
         }
+    }
+
+    /**
+     * Instant stand-in drawn while PDFium rasterises a page: the same dot/line pattern that is
+     * baked into endless-note pages, so scrolling or zooming never flashes a blank white sheet.
+     */
+    private fun drawPaperPlaceholder(canvas: Canvas, r: RectF, page: PageInfo) {
+        if (mode != NoteMode.ENDLESS || template == PaperTemplate.BLANK) {
+            canvas.drawRect(r, whitePaint)
+            return
+        }
+        canvas.save()
+        canvas.clipRect(r)
+        canvas.drawRect(r, whitePaint)
+        canvas.translate(offsetX, scrollY)
+        canvas.scale(scale, scale)
+        val top = page.top
+        val w = page.width
+        val h = page.height
+        when (template) {
+            PaperTemplate.DOTTED -> {
+                val spacing = 22f
+                val firstK = ceil((top + 0.5f) / spacing).toInt()
+                val lastK = kotlin.math.floor((top + h - 0.5f) / spacing).toInt()
+                for (k in firstK..lastK) {
+                    val y = k * spacing - top
+                    var x = spacing
+                    while (x < w - 0.5f) {
+                        canvas.drawCircle(x, y, 0.72f, placeholderDotPaint)
+                        x += spacing
+                    }
+                }
+            }
+            PaperTemplate.LINED -> {
+                placeholderLinePaint.color = 0xFFC4C9D1.toInt()
+                placeholderLinePaint.strokeWidth = 0.55f
+                val spacing = 26f
+                val firstK = ceil((top + 0.5f) / spacing).toInt()
+                val lastK = kotlin.math.floor((top + h - 0.5f) / spacing).toInt()
+                for (k in firstK..lastK) {
+                    val y = k * spacing - top
+                    canvas.drawLine(0f, y, w, y, placeholderLinePaint)
+                }
+            }
+            PaperTemplate.GRID -> {
+                placeholderLinePaint.color = 0xFFCCD1D9.toInt()
+                placeholderLinePaint.strokeWidth = 0.5f
+                val spacing = 22f
+                val firstK = ceil((top + 0.5f) / spacing).toInt()
+                val lastK = kotlin.math.floor((top + h - 0.5f) / spacing).toInt()
+                for (k in firstK..lastK) {
+                    val y = k * spacing - top
+                    canvas.drawLine(0f, y, w, y, placeholderLinePaint)
+                }
+                var x = spacing
+                while (x < w - 0.5f) {
+                    canvas.drawLine(x, 0f, x, h, placeholderLinePaint)
+                    x += spacing
+                }
+            }
+            PaperTemplate.BLANK -> Unit
+        }
+        canvas.restore()
+    }
+
+    private fun renderSizeFor(page: PageInfo): Pair<Int, Int> {
+        val targetW = (page.width * scale).roundToInt()
+        var rw = (((targetW + 31) / 32) * 32).coerceIn(256, MAX_RENDER_WIDTH)
+        var rh = max(1, (rw * page.height / page.width).roundToInt())
+        // Guard against unusually tall/odd PDF pages producing oversized bitmaps.
+        val bytes = rw.toLong() * rh * 4L
+        if (bytes > MAX_PAGE_BITMAP_BYTES) {
+            val factor = kotlin.math.sqrt(MAX_PAGE_BITMAP_BYTES.toDouble() / bytes.toDouble()).toFloat()
+            rw = ((rw * factor).toInt() / 32 * 32).coerceIn(256, MAX_RENDER_WIDTH)
+            rh = max(1, (rw * page.height / page.width).roundToInt())
+        }
+        return rw to rh
+    }
+
+    private fun bitmapBytesFor(page: PageInfo): Long {
+        val (rw, rh) = renderSizeFor(page)
+        return rw.toLong() * rh * 4L
     }
 
     private fun drawAnnotation(canvas: Canvas, ann: NoteAnnotation) {
@@ -751,7 +901,10 @@ class NoteCanvasView @JvmOverloads constructor(
             // A palm or finger touching while the pen is down or hovering is ignored completely.
             if (stylusDown || (hoverPoint != null && hoverIsStylus)) return
             activeSourceStylus = false
-            if (now < palmGuardUntil) {
+            if (twoFingerOnly) {
+                // S Pen-safe mode: a single finger never moves, zooms or selects the page.
+                startPanZoom(event, blockSingleFinger = true)
+            } else if (now < palmGuardUntil) {
                 startPanZoom(event)
             } else if (tool == Tool.SELECT) {
                 activePointerId = event.getPointerId(idx)
@@ -835,10 +988,14 @@ class NoteCanvasView @JvmOverloads constructor(
         if (!activeSourceStylus && isStylusEvent(event)) return
         when (interaction) {
             Interaction.PAN_ZOOM -> {
-                if (!gestureHadMulti && event.pointerCount <= 1) {
-                    maybeFling()
+                if (!gestureHadMulti && panSlopReached && !gestureBlockSingleFinger && event.pointerCount <= 1) {
+                    maybeFling(event)
                 }
                 endPanZoom()
+                if (suppressPageRendering) {
+                    suppressPageRendering = false
+                    invalidate()
+                }
             }
             Interaction.DRAW, Interaction.MARKUP -> finishStroke()
             Interaction.ERASE -> finishErase()
@@ -879,6 +1036,7 @@ class NoteCanvasView @JvmOverloads constructor(
         marqueeActive = false
         moveOrigin = null
         overscrollPull = 0f
+        suppressPageRendering = false
         invalidate()
     }
 
@@ -893,6 +1051,7 @@ class NoteCanvasView @JvmOverloads constructor(
         activePointerId = MotionEvent.INVALID_POINTER_ID
         activeFromFinger = false
         activeSourceStylus = false
+        suppressPageRendering = false
         invalidate()
     }
 
@@ -903,14 +1062,18 @@ class NoteCanvasView @JvmOverloads constructor(
 
     // ================================================================ pan / zoom
 
-    private fun startPanZoom(event: MotionEvent) {
+    private fun startPanZoom(event: MotionEvent, blockSingleFinger: Boolean = false) {
         abortFling()
         interaction = Interaction.PAN_ZOOM
         lastCentroid = null
         lastSpan = 0f
         lastPointerCount = event.pointerCount
         gestureHadMulti = event.pointerCount > 1
+        gestureBlockSingleFinger = blockSingleFinger
+        panSlopReached = event.pointerCount > 1
+        slopAccum = 0f
         overscrollPull = 0f
+        suppressPageRendering = false
         velocityTracker?.recycle()
         velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
     }
@@ -922,6 +1085,9 @@ class NoteCanvasView @JvmOverloads constructor(
         lastSpan = 0f
         lastPointerCount = 0
         gestureHadMulti = false
+        gestureBlockSingleFinger = false
+        panSlopReached = false
+        slopAccum = 0f
     }
 
     private fun handlePanZoomMove(event: MotionEvent) {
@@ -940,11 +1106,37 @@ class NoteCanvasView @JvmOverloads constructor(
         if (count >= 2) {
             span = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
         }
+        if (count < 2 && gestureBlockSingleFinger) {
+            // Two-finger navigation mode: ignore single-finger movement entirely.
+            lastCentroid = Pt(cx, cy)
+            lastSpan = 0f
+            lastPointerCount = count
+            return
+        }
+        if (count >= 2) {
+            panSlopReached = true
+            if (!suppressPageRendering) {
+                // Don't queue PDFium renders at every intermediate pinch scale; keep showing
+                // the cached bitmaps and render once the gesture settles.
+                suppressPageRendering = true
+                renderer.clearPending()
+            }
+        }
         val prevC = lastCentroid
         val prevSpan = lastSpan
         if (prevC != null && lastPointerCount == count) {
             val dx = cx - prevC.x
             val dy = cy - prevC.y
+            if (count == 1 && !panSlopReached) {
+                slopAccum += hypot(dx, dy)
+                if (slopAccum < touchSlopPx) {
+                    lastCentroid = Pt(cx, cy)
+                    lastSpan = span
+                    lastPointerCount = count
+                    return
+                }
+                panSlopReached = true
+            }
             if (count >= 2 && prevSpan > 0f && span > 0f) {
                 val factor = span / prevSpan
                 zoomAt(cx, cy, factor)
@@ -970,11 +1162,14 @@ class NoteCanvasView @JvmOverloads constructor(
             // Dragging past the bottom edge of the last page materialises the next page.
             overscrollPull += -leftoverY
             if (overscrollPull >= extendThresholdPx()) {
+                val pull = overscrollPull
                 overscrollPull = 0f
                 val beforeCount = metrics.pages.size
                 extendPage()
                 if (metrics.pages.size > beforeCount) {
-                    scrollY = (scrollY + leftoverY).coerceIn(-maxScroll(), 0f)
+                    // Carry the whole accumulated drag into the new page so the sheet follows
+                    // the finger instead of jumping by just the last event's delta.
+                    scrollY = (scrollY - pull).coerceIn(-maxScroll(), 0f)
                 }
             }
         } else if (leftoverY > 0.5f || fromPinch) {
@@ -1002,8 +1197,9 @@ class NoteCanvasView @JvmOverloads constructor(
         invalidate()
     }
 
-    private fun maybeFling() {
+    private fun maybeFling(event: MotionEvent) {
         val vt = velocityTracker ?: return
+        vt.addMovement(event)
         vt.computeCurrentVelocity(1000)
         val vx = vt.xVelocity
         val vy = vt.yVelocity
@@ -1516,8 +1712,9 @@ class NoteCanvasView @JvmOverloads constructor(
                     val savedPages = metricsSnap.pages.size
                     if (savedPages > renderPageCount) {
                         renderPageCount = savedPages
-                        renderer.clearCache()
-                        renderer.setDocument(bytes)
+                        // Existing pages did not change; keep their bitmaps so the page being
+                        // written on never flashes white when a new page is appended.
+                        renderer.setDocument(bytes, keepCache = true)
                     }
                     savedCounter = counterSnap
                     savedPageCount = savedPages
@@ -1591,6 +1788,8 @@ class NoteCanvasView @JvmOverloads constructor(
         private const val ERASER_RADIUS_PT = 9f
         private const val AUTO_EXTEND_MARGIN = 110f
         private const val MAX_RENDER_WIDTH = 2048
+        private const val MAX_PAGE_BITMAP_BYTES = 28L * 1024 * 1024
+        private const val PREFETCH_RESERVE_BYTES = 4L * 1024 * 1024
 
         private val saveExecutor = Executors.newSingleThreadExecutor { r ->
             Thread(r, "zumi-pdf-save").apply { isDaemon = true }

@@ -14,7 +14,7 @@ Zumi Notes treats a folder as your vault: every note is an ordinary PDF living i
 
 ## Status
 
-Version 0.1.0 — an early but working prototype. Built and exercised on an Android 13 tablet emulator (API 33, arm64/x86_64). It has **not yet been run on the physical Galaxy Tab S6 Lite with the S Pen**; see [Testing on the real tablet](#testing-on-the-real-tablet).
+Version 0.1.0 — an early but working prototype. Built and exercised on an Android 13 tablet emulator (API 33, x86_64) and installed on the physical Galaxy Tab S6 Lite (SM-P615, Android 13) for S Pen testing. Real-device tuning of pen feel continues; see [Testing on the real tablet](#testing-on-the-real-tablet).
 
 ## What works today
 
@@ -35,7 +35,9 @@ Version 0.1.0 — an early but working prototype. Built and exercised on an Andr
   - Select: drag a box to select, drag inside the selection to move it, Delete removes it. Selection groups segments that share a logical stroke id, even across a page seam.
   - Undo / Redo (up to 60 steps) for strokes, erases, moves and deletes.
 - **S Pen first**: the stylus draws, fingers scroll/pinch-zoom. A second finger during a finger-drawn stroke switches to pinch/pan and discards the unfinished mark. Finger and palm touches are ignored completely while the stylus is down or hovering, even if “Draw with finger” is enabled (tested with split touch streams in `StylusPalmTest`).
+- **Two-finger mode** (hand button in the top bar, also in the ⋮ menu, persisted across notes): like Samsung Notes’ S Pen-only mode — a single finger never scrolls, zooms or selects the page; two fingers are needed to pan and zoom. The stylus keeps working normally, including Select. A snackbar confirms when it is switched on. It and “Draw with finger” are mutually exclusive.
 - **Draw with finger** (⋮ menu, off by default) makes one-finger input draw with the current tool; two fingers still pan/zoom. Useful without the S Pen and for testing.
+- **Smooth rendering while scrolling and zooming**: PDF pages are rendered off the main thread with a coalescing queue limited to visible pages and their neighbours, and prefetched ahead of the viewport. When zooming, Zumi keeps displaying the already-rendered bitmap (scaled) while the sharper one is generated after the pinch settles, and endless pages have an instant drawn paper-pattern placeholder, so pages don’t flash blank. Appending a page keeps existing page bitmaps cached.
 - **Autosave** ~0.9 s after every change and on leaving the editor; the top bar shows `Saved` / `Saving…` / `Save failed — tap to retry`.
 - **Page PDFs** (existing lecture PDFs, slides, etc.): pages are shown as separate sheets; existing Highlight, Underline, StrikeOut, Squiggly and Ink annotations are parsed and rendered, and new marks are clamped to the page they start on.
 
@@ -77,6 +79,7 @@ PDF has no infinite page. Zumi Notes keeps the **visible** surface continuous an
 - **No library thumbnails, rename or delete.** Use the file manager or add them later; folders can be created in-app.
 - **OneDrive is not integrated.** The app only knows local folders exposed through SAF. For the sister’s OneDrive workflow, use a folder-sync bridge on Android that keeps a local folder in sync with OneDrive (the app needs no cloud code), or add Microsoft Graph sync as a separate layer.
 - **Syncthing conflicts** are ordinary file conflicts; Zumi Notes does not merge edits made on two devices while offline.
+- **Zoom sharpness is capped**: page bitmaps are rendered up to 2048 px wide, so extreme zoom levels show an upscaled page. Tiled rendering is the next step if crispness at high zoom matters.
 - **S Pen feel (latency, hover, palm rejection) needs real-device tuning.** Unbuffered stylus dispatch is requested on Android 12+, historical samples are consumed and Catmull-Rom smoothing is applied, but the tablet has a 60 Hz panel and no real S Pen hardware has been used yet.
 
 ## Build and install
@@ -99,7 +102,7 @@ The debug APK includes `arm64-v8a` (the tablet) and `x86_64` (the emulator). For
 | Editor UI, toolbar, tool glyphs | `EditorActivity.kt` |
 | Canvas: gestures, rendering, autosave, undo | `editor/NoteCanvasView.kt` |
 | PDF annotations: read/write, appearance streams, page templates | `pdf/PdfStore.kt` |
-| PDF page rasterisation (PDFium, off main thread, byte-bounded LRU) | `pdf/PdfPageRenderer.kt` |
+| PDF page rasterisation (PDFium worker thread, coalesced priority queue, byte-bounded LRU cache with lower-res fallback) | `pdf/PdfPageRenderer.kt` |
 | Vault / SAF helpers | `vault/VaultStore.kt` |
 | Geometry and annotation model | `model/Model.kt` |
 
@@ -121,7 +124,10 @@ adb shell am instrument -w -e class com.zumi.notes.StylusPalmTest \
 
 1. Stylus strokes draw when finger drawing is disabled.
 2. A finger/palm stream touching, dragging and lifting while the stylus is down is ignored even when finger drawing is enabled.
-3. Finger strokes draw normally when no stylus is active and finger drawing is enabled.
+3. Two-finger mode ignores a single-finger drag for both drawing and scrolling, while the stylus still draws.
+4. Single-finger dragging scrolls the page when two-finger mode is off.
+5. A two-finger pinch zooms in even in two-finger mode.
+6. Finger strokes draw normally when no stylus is active and finger drawing is enabled.
 
 The PDF round-trip was additionally checked manually during development with a generated two-page lecture PDF and pypdf/Poppler: split strokes remain exactly one `/Ink` object per page after reopen and re-save; highlights re-open as one stroke; text, links and existing Highlight/Underline/StrikeOut/Squiggly annotations survive a Zumi save.
 
@@ -134,7 +140,9 @@ Things worth checking first on the Tab S6 Lite:
 - Scroll to the bottom of page 1, drag past the end, confirm page 2 is added and the `PAGE 2` indicator sits where the PDF page breaks.
 - Write across a page break, save, copy the PDF to the PC and confirm the stroke is split into two ink objects on the two pages.
 - Open an existing lecture PDF, annotate it, save, and check text/links/annotations in Foxit.
+- Toggle the **hand button** (two-finger mode) in the top bar and confirm a single finger cannot move the page while two fingers still pan/zoom.
 - Toggle **Draw with finger** in the ⋮ menu to check touch-only use and two-finger pan/zoom.
+- Scroll quickly through a multi-page note and pinch-zoom an existing lecture PDF: pages should stay visible (scaled/blurred briefly) rather than going blank.
 
 ## Roadmap ideas
 
