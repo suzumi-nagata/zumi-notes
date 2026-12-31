@@ -8,6 +8,7 @@ import android.view.View
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zumi.notes.editor.NoteCanvasView
+import com.zumi.notes.input.SamsungSpenTouch
 import com.zumi.notes.model.AnnotationType
 import com.zumi.notes.model.PaperTemplate
 import com.zumi.notes.model.Pt
@@ -550,6 +551,39 @@ class StylusPalmTest {
             stylusButtonEvent(MotionEvent.ACTION_UP, 400f, 400f, t2, t2 + 32, MotionEvent.BUTTON_STYLUS_PRIMARY),
         )
         assertEquals(1, view.annotationCountForTest())
+    }
+
+    @Test
+    fun samsungLegacySpenButtonActionsRewriteToEraserGesture() {
+        val view = createView()
+        val s0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN, 200f, 400f, s0, s0),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 350f, 400f, s0, s0 + 16),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_UP, 500f, 400f, s0, s0 + 32),
+        )
+        assertEquals(1, view.annotationCountForTest())
+        view.stylusButtonErases = true
+
+        val t1 = s0 + 100
+        // Older Samsung firmware sends private action codes 211/213/212 with no button bit.
+        val down = SamsungSpenTouch.rewrite(stylusButtonEvent(211, 350f, 400f, t1, t1, 0))
+        val move = SamsungSpenTouch.rewrite(stylusButtonEvent(213, 400f, 400f, t1, t1 + 16, 0))
+        val up = SamsungSpenTouch.rewrite(stylusButtonEvent(212, 400f, 400f, t1, t1 + 32, 0))
+        assertEquals(MotionEvent.ACTION_DOWN, down.actionMasked)
+        assertEquals(MotionEvent.ACTION_MOVE, move.actionMasked)
+        assertEquals(MotionEvent.ACTION_UP, up.actionMasked)
+        assertTrue((down.buttonState and SamsungSpenTouch.STYLUS_BUTTON_MASK) != 0)
+
+        val finger = MotionEvent.obtain(t1, t1, 211, 100f, 100f, 0)
+        finger.source = InputDevice.SOURCE_TOUCHSCREEN
+        val unchanged = SamsungSpenTouch.rewrite(finger)
+        assertTrue("non-stylus events must pass through unchanged", unchanged === finger)
+        finger.recycle()
+
+        send(view, down, move, up)
+        assertEquals("rewritten Samsung button contact should erase the stroke", 0, view.annotationCountForTest())
     }
 
     @Test

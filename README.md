@@ -39,7 +39,7 @@ Version 0.2.0 — an early but working prototype. Built and exercised on an Andr
   - Eraser removes whole strokes/objects as you drag over them, with three sizes (small, medium, large).
   - Select: draw a freehand **lasso** around items to select them; drag inside the selection to move it, drag a corner handle to scale it proportionally, drag the top dot handle to rotate it, tap a palette color or size to restyle the selection (pen widths, highlighter thicknesses and markup line widths are applied per annotation type), Delete removes it. Scaling/rotation keeps selected elements inside the note bounds and each gesture is one undo step. Selection groups segments that share a logical stroke id, even across a page seam.
   - Undo / Redo (up to 60 steps) for strokes, erases, moves and deletes.
-- **S Pen first**: the stylus draws, fingers scroll/pinch-zoom. A second finger during a finger-drawn stroke switches to pinch/pan and discards the unfinished mark. Finger and palm touches are ignored completely while the stylus is down or hovering, even if “Draw with finger” is enabled (tested with split touch streams in `StylusPalmTest`). The ⋮ menu has **S Pen button erases** (off by default, remembered across notes): while enabled, touching the screen with the S Pen side button held temporarily uses the eraser with the current eraser size.
+- **S Pen first**: the stylus draws, fingers scroll/pinch-zoom. A second finger during a finger-drawn stroke switches to pinch/pan and discards the unfinished mark. Finger and palm touches are ignored completely while the stylus is down or hovering, even if “Draw with finger” is enabled (tested with split touch streams in `StylusPalmTest`). The ⋮ menu has **S Pen button erases** (on by default, remembered across notes): while enabled, touching the screen with the S Pen side button held temporarily uses the eraser with the current eraser size. Legacy Samsung firmware actions 211–214 are rewritten to standard stylus-button events so this works on One UI 5 / Android 13 devices such as the Tab S6 Lite.
 - **Two-finger mode** (hand button in the top bar, also in the ⋮ menu, persisted across notes): like Samsung Notes’ S Pen-only mode — a single finger never scrolls, zooms or selects the page; two fingers are needed to pan and zoom. The stylus keeps working normally, including Select. A snackbar confirms when it is switched on. It and “Draw with finger” are mutually exclusive.
 - **Zoom has a dead zone:** two-finger scrolling ignores small changes in finger spacing (up to 16 dp / 9% of the initial span) so sliding two fingers pans the page instead of zooming; pinch zoom engages smoothly only once the span really changes.
 - **Draw with finger** (⋮ menu, off by default) makes one-finger input draw with the current tool; two fingers still pan/zoom. Useful without the S Pen and for testing.
@@ -173,7 +173,7 @@ GitHub Actions (`.github/workflows/android-ci.yml`) runs on every push to `main`
 
 Note that CI builds use the ephemeral debug keystore, so a newer CI build may need the previous one uninstalled before installing.
 
-The instrumentation tests are not run in CI yet (they need an Android emulator); they are run locally on the emulator with the commands below. There are 14 tests in `StylusPalmTest`.
+The instrumentation tests are not run in CI yet (they need an Android emulator); they are run locally on the emulator with the commands below. There are 15 tests in `StylusPalmTest`.
 
 ## Tests
 
@@ -203,6 +203,7 @@ adb shell am instrument -w -e class com.zumi.notes.StylusPalmTest \
 12. Straight-highlight mode stores a straight two-point highlight between drag start and end.
 13. With S Pen button erase enabled, a side-button-held stylus touch erases the stroke under it instead of drawing.
 14. Selection corner/rotation handles scale and rotate a selected stroke (and undo restores the scaled size).
+15. Samsung legacy S Pen side-button actions (211/213/212) rewrite to standard stylus-button events and erase, while non-stylus events pass through unchanged.
 
 `VaultImportTest` covers importing an external PDF: it copies the bytes, renames a duplicate to `name (2).pdf`, and rejects a non-PDF file.
 

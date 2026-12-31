@@ -5,6 +5,8 @@ import android.graphics.Color as AndroidColor
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.MotionEvent
+import com.zumi.notes.input.SamsungSpenTouch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -211,6 +213,16 @@ class EditorActivity : ComponentActivity() {
         }
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val rewritten = SamsungSpenTouch.rewrite(ev)
+        if (rewritten === ev) return super.dispatchTouchEvent(ev)
+        return try {
+            super.dispatchTouchEvent(rewritten)
+        } finally {
+            rewritten.recycle()
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         canvasView?.saveNow()
@@ -372,7 +384,7 @@ private fun EditorScreen(
     var spenButtonErases by remember {
         mutableStateOf(
             context.getSharedPreferences(EDITOR_PREFS, Context.MODE_PRIVATE)
-                .getBoolean(PREF_SPEN_BUTTON_ERASE, false)
+                .getBoolean(PREF_SPEN_BUTTON_ERASE, true)
         )
     }
     var showBoundaries by remember { mutableStateOf(true) }

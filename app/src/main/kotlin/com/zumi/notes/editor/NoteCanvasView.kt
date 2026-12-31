@@ -1046,7 +1046,7 @@ class NoteCanvasView @JvmOverloads constructor(
             activePointerId = event.getPointerId(idx)
             activeFromFinger = false
             val buttonErase = stylusButtonErases &&
-                (event.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0
+                (event.buttonState and com.zumi.notes.input.SamsungSpenTouch.STYLUS_BUTTON_MASK) != 0
             val effective = if (toolType == MotionEvent.TOOL_TYPE_ERASER || buttonErase) Tool.ERASER else tool
             startPrimaryAction(contentPoint(event.getX(idx), event.getY(idx)), effective)
         } else {
