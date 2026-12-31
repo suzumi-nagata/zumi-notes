@@ -1,7 +1,17 @@
 {
-  "version": "0.1.0",
-  "versionCode": 1,
+  "version": "0.2.0",
+  "versionCode": 2,
   "releases": [
+    {
+      "version": "0.2.0",
+      "date": "2026-12-31",
+      "sections": {
+        "Added": [
+          "Added the Cornell Dots paper template for new endless notes: each A4 page has a Cornell layout with a title band, left cue column, main notes area and bottom summary area, with a dot grid instead of ruled lines throughout. The layout repeats on every page and works with page-break indicators, selection, undo and PDF export.",
+          "The new note template picker now lists five templates: Blank, Lined, Dotted, Grid and Cornell Dots."
+        ]
+      }
+    },
     {
       "version": "0.1.0",
       "date": "2026-12-31",
