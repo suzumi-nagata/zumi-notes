@@ -516,6 +516,54 @@ class StylusPalmTest {
             "rotating a horizontal stroke by ~90° should make it taller than wide: ${b2.width()}x${b2.height()}",
             b2.height() > b2.width() * 4f,
         )
+        assertEquals(
+            "selection box should rotate with its contents",
+            kotlin.math.PI.toFloat() / 2f,
+            view.selectionFrameRotationForTest(),
+            0.05f,
+        )
+    }
+
+    @Test
+    fun edgeHandlesScaleOneAxisOnly() {
+        val view = createView()
+        val s0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN, 150f, 300f, s0, s0),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 250f, 300f, s0, s0 + 16),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 350f, 300f, s0, s0 + 32),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_UP, 350f, 300f, s0, s0 + 48),
+        )
+        view.setTool(Tool.SELECT, 0x1F2430, 2.4f)
+        SystemClock.sleep(1500)
+        val t0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_DOWN, 100f, 250f, t0, t0),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 420f, 250f, t0, t0 + 10),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 420f, 350f, t0, t0 + 20),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 100f, 350f, t0, t0 + 30),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 100f, 260f, t0, t0 + 40),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_UP, 100f, 260f, t0, t0 + 50),
+        )
+        assertEquals(1, view.selectedCountForTest())
+        val b0 = view.selectionBoundsForTest()!!
+        val scale = view.scaleForTest()
+        val scrollY = view.scrollYForTest()
+        fun toScreen(p: Pt) = Pt(p.x * scale, p.y * scale + scrollY)
+        val right = toScreen(Pt(b0.right + 5f, b0.centerY()))
+
+        val t1 = t0 + 100
+        send(
+            view,
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_DOWN, right.x, right.y, t1, t1),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, right.x + 120f, right.y, t1, t1 + 16),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_UP, right.x + 120f, right.y, t1, t1 + 32),
+        )
+        val b1 = view.selectionBoundsForTest()!!
+        assertTrue("right edge handle should widen selection: ${b0.width()} -> ${b1.width()}", b1.width() > b0.width() * 1.15f)
+        assertEquals("horizontal edge scale must not change height", b0.height(), b1.height(), 0.05f)
     }
 
     @Test

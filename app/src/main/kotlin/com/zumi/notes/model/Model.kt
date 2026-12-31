@@ -146,6 +146,38 @@ data class NoteAnnotation(
         )
     }
 
+    /**
+     * Non-uniform scale along local axes defined by unit vector ([ux], [uy]) and its
+     * perpendicular, around ([ax], [ay]). Stroke width is kept; markup quad height follows
+     * the perpendicular (vertical) scale.
+     */
+    fun scaledAxes(
+        sx: Float,
+        sy: Float,
+        ax: Float,
+        ay: Float,
+        ux: Float,
+        uy: Float,
+    ): NoteAnnotation {
+        if (abs(sx - 1f) < 1e-6f && abs(sy - 1f) < 1e-6f) return this
+        val vx = -uy
+        val vy = ux
+        return copy(
+            quadHeight = max(0f, quadHeight * sy),
+            paths = paths.map { path ->
+                path.map { p ->
+                    val dx = p.x - ax
+                    val dy = p.y - ay
+                    val lx = dx * ux + dy * uy
+                    val ly = dx * vx + dy * vy
+                    val nlx = lx * sx
+                    val nly = ly * sy
+                    Pt(ax + nlx * ux + nly * vx, ay + nlx * uy + nly * vy)
+                }
+            },
+        )
+    }
+
     /** Rotates geometry around ([cx], [cy]) by [angleRad] radians. */
     fun rotated(angleRad: Float, cx: Float, cy: Float): NoteAnnotation {
         if (abs(angleRad) < 1e-6f) return this
