@@ -51,7 +51,11 @@ data class SaveRequest(
     val template: PaperTemplate,
     val metrics: NoteMetrics,
     val annotations: List<NoteAnnotation>,
+    /** Number of pages to persist for endless notes; trailing pages beyond this are trimmed. */
+    val pageCount: Int = metrics.pages.size,
 )
+
+data class SaveResult(val bytes: ByteArray, val pageCount: Int)
 
 object PdfStore {
     private const val TAG = "PdfStore"
@@ -406,7 +410,7 @@ object PdfStore {
 
     // ---------------------------------------------------------------- save
 
-    fun save(context: Context, uri: Uri, request: SaveRequest): ByteArray {
+    fun save(context: Context, uri: Uri, request: SaveRequest): SaveResult {
         val original = readBytes(context, uri)
         val doc = PDDocument.load(original)
         try {
@@ -414,8 +418,22 @@ object PdfStore {
             if (request.mode == NoteMode.ENDLESS) {
                 catalog.setString(ZUMI_MODE, "endless")
                 catalog.setString(ZUMI_TEMPLATE, request.template.id)
-                while (doc.numberOfPages < request.metrics.pages.size) {
+                val targetPages = request.pageCount.coerceIn(1, request.metrics.pages.size.coerceAtLeast(1))
+                while (doc.numberOfPages < targetPages) {
                     addBackgroundPage(doc, request.template, doc.numberOfPages)
+                }
+                // Unused trailing pages are provisional in the editor; don't leave them in the
+                // PDF. Keep a trailing page if another app left an annotation we cannot parse.
+                while (doc.numberOfPages > targetPages) {
+                    val lastIdx = doc.numberOfPages - 1
+                    val trailing = doc.getPage(lastIdx)
+                    val hasUnsupported = try {
+                        trailing.annotations.any { it.cosObject.getNameAsString(COSName.SUBTYPE) !in SUPPORTED }
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (hasUnsupported) break
+                    doc.removePage(lastIdx)
                 }
             }
 
@@ -443,7 +461,7 @@ object PdfStore {
             doc.save(out)
             val bytes = out.toByteArray()
             writeBytes(context, uri, bytes)
-            return bytes
+            return SaveResult(bytes, doc.numberOfPages)
         } finally {
             doc.close()
         }

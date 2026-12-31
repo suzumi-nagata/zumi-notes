@@ -124,7 +124,6 @@ class NoteCanvasView @JvmOverloads constructor(
     private var lastError: String? = null
     private var changeCounter: Long = 0L
     private var savedCounter: Long = 0L
-    private var savedPageCount: Int = 1
     private var saveInFlight = false
     private var flushCallbacks = ArrayList<(Boolean) -> Unit>()
     private val saveRunnable = Runnable { startSave() }
@@ -275,7 +274,6 @@ class NoteCanvasView @JvmOverloads constructor(
         lastError = null
         changeCounter = 0L
         savedCounter = 0L
-        savedPageCount = loaded.metrics.pages.size
         hoverPoint = null
         interaction = Interaction.NONE
         renderer.setDocument(bytes)
@@ -373,9 +371,10 @@ class NoteCanvasView @JvmOverloads constructor(
     fun scrollYForTest(): Float = scrollY
     fun scaleForTest(): Float = scale
     fun selectedCountForTest(): Int = selectedSids.size
+    fun pageCountForTest(): Int = metrics.pages.size
 
     private fun isClean(): Boolean =
-        saveStatus == SaveStatus.SAVED && !saveInFlight && changeCounter == savedCounter && metrics.pages.size == savedPageCount
+        saveStatus == SaveStatus.SAVED && !saveInFlight && changeCounter == savedCounter
 
     // ================================================================ lifecycle
 
@@ -446,7 +445,7 @@ class NoteCanvasView @JvmOverloads constructor(
     private fun extendPage() {
         if (mode != NoteMode.ENDLESS || metrics.pages.isEmpty()) return
         metrics = PdfStore.extendEndlessMetrics(metrics, metrics.pages.size + 1)
-        markDirty()
+        // Extending only shows a provisional page; it is persisted once something is written on it.
         invalidate()
         emitUi()
     }
@@ -457,6 +456,37 @@ class NoteCanvasView @JvmOverloads constructor(
         if (y > last.bottom - AUTO_EXTEND_MARGIN && y >= last.top) {
             extendPage()
         }
+    }
+
+    /** Last page that contains any annotation, plus one, with at least page 1 kept. */
+    private fun persistedPageCount(annots: List<NoteAnnotation>, m: NoteMetrics): Int {
+        if (m.pages.isEmpty()) return 0
+        if (m.mode != NoteMode.ENDLESS) return m.pages.size
+        var highest = 0
+        for (ann in annots) {
+            for (path in ann.paths) {
+                for (p in path) {
+                    val idx = pageIndexForY(p.y, m.pages)
+                    if (idx > highest) highest = idx
+                }
+            }
+        }
+        return (highest + 1).coerceIn(1, m.pages.size)
+    }
+
+    private fun pageIndexForY(y: Float, pages: List<PageInfo>): Int {
+        var lo = 0
+        var hi = pages.lastIndex
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val pg = pages[mid]
+            when {
+                y < pg.top -> hi = mid - 1
+                y > pg.bottom -> lo = mid + 1
+                else -> return mid
+            }
+        }
+        return -1
     }
 
     // ================================================================ draw
@@ -1783,7 +1813,8 @@ class NoteCanvasView @JvmOverloads constructor(
         val metricsSnap = metrics
         val annotsSnap = annotations.toList()
         val counterSnap = changeCounter
-        val req = SaveRequest(mode, template, metricsSnap, annotsSnap)
+        val pagesToSave = persistedPageCount(annotsSnap, metricsSnap)
+        val req = SaveRequest(mode, template, metricsSnap, annotsSnap, pagesToSave)
         saveInFlight = true
         saveStatus = SaveStatus.SAVING
         emitUi()
@@ -1792,18 +1823,17 @@ class NoteCanvasView @JvmOverloads constructor(
             val result = runCatching { PdfStore.save(appContext, target, req) }
             handler.post {
                 saveInFlight = false
-                result.onSuccess { bytes ->
-                    val savedPages = metricsSnap.pages.size
-                    if (savedPages > renderPageCount) {
+                result.onSuccess { saved ->
+                    val savedPages = saved.pageCount
+                    if (savedPages != renderPageCount) {
                         renderPageCount = savedPages
                         // Existing pages did not change; keep their bitmaps so the page being
-                        // written on never flashes white when a new page is appended.
-                        renderer.setDocument(bytes, keepCache = true)
+                        // written on never flashes white when a page is appended or trimmed.
+                        renderer.setDocument(saved.bytes, keepCache = true)
                     }
                     savedCounter = counterSnap
-                    savedPageCount = savedPages
                     lastError = null
-                    val cleanNow = changeCounter == counterSnap && metrics.pages.size == savedPages
+                    val cleanNow = changeCounter == counterSnap
                     saveStatus = if (cleanNow) SaveStatus.SAVED else SaveStatus.DIRTY
                     emitUi()
                     invalidate()

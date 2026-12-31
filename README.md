@@ -30,7 +30,7 @@ Version 0.2.0 — an early but working prototype. Built and exercised on an Andr
 
 ### Editor
 
-- **Endless vertical paper** for Zumi notes: starts at the top, grows downward, has no margins and no “add page” button. Dragging past the bottom edge of the last page materialises the next page. Writing near the bottom of the last page also prepares the next page so a stroke can continue across it.
+- **Endless vertical paper** for Zumi notes: starts at the top, grows downward, has no margins and no “add page” button. Dragging past the bottom edge of the last page materialises the next page. Writing near the bottom of the last page also prepares the next page so a stroke can continue across it. Unused trailing pages are provisional: they appear on screen so you can keep scrolling and writing, but they are only saved once something is drawn on them, and empty trailing pages are trimmed when the note is saved.
 - **Page-break indicators** (on by default): a dashed seam and a `PAGE n` pill mark every hidden boundary between PDF pages. They are a UI overlay only — never saved into the PDF, never printed. The toggle lives in the top bar and the ⋮ menu.
 - **Tools** in one bottom toolbar: Pen, Highlighter, Underline, Strikeout, Squiggly (wavy underline), Eraser, Select.
   - Pen, Underline, Strikeout and Squiggly share 8 colors and 3 line widths; Highlighter has 5 colors and 3 thicknesses.
@@ -172,7 +172,7 @@ GitHub Actions (`.github/workflows/android-ci.yml`) runs on every push to `main`
 
 Note that CI builds use the ephemeral debug keystore, so a newer CI build may need the previous one uninstalled before installing.
 
-The instrumentation tests are not run in CI yet (they need an Android emulator); they are run locally on the emulator with the commands below.
+The instrumentation tests are not run in CI yet (they need an Android emulator); they are run locally on the emulator with the commands below. There are 9 tests in `StylusPalmTest`.
 
 ## Tests
 
@@ -196,6 +196,7 @@ adb shell am instrument -w -e class com.zumi.notes.StylusPalmTest \
 6. Finger strokes draw normally when no stylus is active and finger drawing is enabled.
 7. A freehand lasso selects an enclosed stroke, an empty-area lasso clears the selection, and deleting removes it.
 8. A parallel two-finger scroll with a small span change pans the page without zooming.
+9. A page revealed by scrolling is not saved while unused, is saved when drawn on, and is trimmed again when its only stroke is undone.
 
 The PDF round-trip was additionally checked manually during development with a generated two-page lecture PDF and pypdf/Poppler: split strokes remain exactly one `/Ink` object per page after reopen and re-save; highlights re-open as one stroke; text, links and existing Highlight/Underline/StrikeOut/Squiggly annotations survive a Zumi save.
 

@@ -17,11 +17,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(AndroidJUnit4::class)
 class StylusPalmTest {
 
-    private fun createView(): NoteCanvasView {
+    private fun createViewAndFile(): Pair<NoteCanvasView, File> {
         val inst = InstrumentationRegistry.getInstrumentation()
         val ctx = inst.targetContext
         PdfStore.init(ctx)
@@ -41,8 +44,10 @@ class StylusPalmTest {
             view.layout(0, 0, w, h)
             view.load(Uri.fromFile(file), loaded, bytes)
         }
-        return view
+        return view to file
     }
+
+    private fun createView(): NoteCanvasView = createViewAndFile().first
 
     private fun send(view: NoteCanvasView, vararg events: MotionEvent) {
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
@@ -280,6 +285,80 @@ class StylusPalmTest {
         )
         assertEquals(0, view.annotationCountForTest())
         assertTrue("expected the page to scroll down, scrollY=${view.scrollYForTest()}", view.scrollYForTest() < 0f)
+    }
+
+    @Test
+    fun unusedProvisionalPageIsNotSavedAndErasingTheLastPageTrimsIt() {
+        val (view, file) = createViewAndFile()
+        view.twoFingerOnly = false
+        view.drawWithFinger = false
+        view.bottomInsetPx = 400f
+        val t0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_DOWN, 500f, 1200f, t0, t0),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 500f, 900f, t0, t0 + 16),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 500f, 500f, t0, t0 + 32),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 500f, 100f, t0, t0 + 48),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_UP, 500f, 100f, t0, t0 + 64),
+        )
+        assertTrue("expected a provisional page, pages=${view.pageCountForTest()}", view.pageCountForTest() >= 2)
+        assertEquals(0, view.annotationCountForTest())
+
+        val latch1 = CountDownLatch(1)
+        val ok1 = AtomicBoolean(false)
+        view.saveThen { ok ->
+            ok1.set(ok)
+            latch1.countDown()
+        }
+        assertTrue(latch1.await(5, TimeUnit.SECONDS))
+        assertTrue(ok1.get())
+        assertEquals(1, PdfStore.loadFromBytes(file.readBytes()).metrics.pages.size)
+
+        // Draw on the provisional page: it is now used and must be saved.
+        val s0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN, 300f, 700f, s0, s0),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 380f, 740f, s0, s0 + 16),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_UP, 380f, 740f, s0, s0 + 32),
+        )
+        assertEquals(1, view.annotationCountForTest())
+        val drawn = view.annotationsForTest().single()
+        val scale = view.scaleForTest()
+        val scrollY = view.scrollYForTest()
+        assertTrue(
+            "stroke should land on page 2: scrollY=$scrollY scale=$scale contentY=${(700f - scrollY) / scale} " +
+                "pages=${view.pageCountForTest()} points=${drawn.paths.flatten().take(4)}",
+            drawn.paths.flatten().any { it.y >= PdfStore.A4_HEIGHT },
+        )
+        val latch2 = CountDownLatch(1)
+        val ok2 = AtomicBoolean(false)
+        view.saveThen { ok ->
+            ok2.set(ok)
+            latch2.countDown()
+        }
+        assertTrue(latch2.await(10, TimeUnit.SECONDS))
+        assertTrue(ok2.get())
+        val withPage2 = PdfStore.loadFromBytes(file.readBytes())
+        assertEquals(2, withPage2.metrics.pages.size)
+        assertTrue(
+            "stroke should be on page 2",
+            withPage2.annotations.single().paths.flatten().all { it.y >= PdfStore.A4_HEIGHT },
+        )
+
+        // Undoing the only stroke on page 2 trims the empty trailing page again.
+        view.undo()
+        assertEquals(0, view.annotationCountForTest())
+        val latch3 = CountDownLatch(1)
+        val ok3 = AtomicBoolean(false)
+        view.saveThen { ok ->
+            ok3.set(ok)
+            latch3.countDown()
+        }
+        assertTrue(latch3.await(10, TimeUnit.SECONDS))
+        assertTrue(ok3.get())
+        assertEquals(1, PdfStore.loadFromBytes(file.readBytes()).metrics.pages.size)
     }
 
     @Test
