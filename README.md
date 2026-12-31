@@ -16,7 +16,7 @@ Zumi Notes treats a folder as your vault: every note is an ordinary PDF living i
 
 ## Status
 
-Version 0.1.0 — an early but working prototype. Built and exercised on an Android 13 tablet emulator (API 33, x86_64) and installed on the physical Galaxy Tab S6 Lite (SM-P615, Android 13) for S Pen testing. Real-device tuning of pen feel continues; see [Testing on the real tablet](#testing-on-the-real-tablet). The current version and changelog live in [`release.json`](release.json), and release history is in [`CHANGELOG.md`](CHANGELOG.md).
+Version 0.2.0 — an early but working prototype. Built and exercised on an Android 13 tablet emulator (API 33, x86_64) and installed on the physical Galaxy Tab S6 Lite (SM-P615, Android 13) for S Pen testing. Real-device tuning of pen feel continues; see [Testing on the real tablet](#testing-on-the-real-tablet). The current version and changelog live in [`release.json`](release.json), and release history is in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## What works today
 
@@ -25,7 +25,7 @@ Version 0.1.0 — an early but working prototype. Built and exercised on an Andr
 - Pick any folder with the system folder picker (Storage Access Framework). The grant is persisted; no storage permissions are requested.
 - Notes and subfolders appear in the library. PDFs and folders added from a file manager or a sync tool show up after a refresh.
 - **Subfolder management:** create folders with the top-bar folder button or the ⋮ menu, rename notes and folders from each row’s ⋮ menu, move PDFs into any other folder in the vault (⋮ → **Move to…**), and delete notes (⋮ → **Delete**, with a confirmation dialog). Moving uses the document provider’s native move when available and falls back to copy + delete. Name collisions are rejected with an inline message.
-- **New note** creates an endless A4 PDF in the current folder with one of four paper templates: Blank, Lined, Dotted or Grid.
+- **New note** creates an endless A4 PDF in the current folder with one of five paper templates: Blank, Lined, Dotted, Grid or Cornell Dots. Cornell Dots repeats a per-page Cornell layout (title band, left cue column, main notes area and bottom summary area) with a dot grid instead of ruled lines.
 - Tapping any PDF opens it in the editor. PDFs not created by Zumi Notes open in fixed-page mode.
 
 ### Editor
@@ -62,7 +62,7 @@ Each annotation is an individual object with `/Rect`, `/C`, `/CA`, `/F 4` (print
 
 Small custom keys are ignored by other readers:
 
-- PDF catalog `/ZumiMode (endless)` and `/ZumiTemplate (blank|lined|dotted|grid)` — identifies endless Zumi notes and the paper style for newly appended pages.
+- PDF catalog `/ZumiMode (endless)` and `/ZumiTemplate (blank|lined|dotted|grid|cornell_dots)` — identifies endless Zumi notes and the paper style for newly appended pages.
 - Annotation `/ZumiSID (uuid)` — the logical stroke id shared by segments split across a hidden page boundary. The editor uses it for selection/erase/undo across the seam. If another app rewrites the PDF and drops the key, the note still opens; segments simply become independent objects.
 
 ### Endless paper and page boundaries

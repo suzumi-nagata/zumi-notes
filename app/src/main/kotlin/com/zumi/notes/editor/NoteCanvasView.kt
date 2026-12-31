@@ -28,6 +28,7 @@ import com.zumi.notes.model.NoteAnnotation
 import com.zumi.notes.model.NoteMetrics
 import com.zumi.notes.model.NoteMode
 import com.zumi.notes.model.PageInfo
+import com.zumi.notes.model.CornellLayout
 import com.zumi.notes.model.PaperTemplate
 import com.zumi.notes.model.Pt
 import com.zumi.notes.model.Tool
@@ -669,6 +670,28 @@ class NoteCanvasView @JvmOverloads constructor(
                     canvas.drawLine(x, 0f, x, h, placeholderLinePaint)
                     x += spacing
                 }
+            }
+            PaperTemplate.CORNELL_DOTS -> {
+                val spacing = CornellLayout.DOT_SPACING
+                val firstK = ceil((top + 0.5f) / spacing).toInt()
+                val lastK = kotlin.math.floor((top + h - 0.5f) / spacing).toInt()
+                for (k in firstK..lastK) {
+                    val y = k * spacing - top
+                    var x = spacing
+                    while (x < w - 0.5f) {
+                        canvas.drawCircle(x, y, CornellLayout.DOT_RADIUS, placeholderDotPaint)
+                        x += spacing
+                    }
+                }
+                placeholderLinePaint.color = 0xFFA8B0BD.toInt()
+                placeholderLinePaint.strokeWidth = 0.8f
+                val left = CornellLayout.MARGIN
+                val right = w - CornellLayout.MARGIN
+                val headerY = CornellLayout.HEADER_BOTTOM
+                val summaryY = CornellLayout.summaryDividerY(h)
+                canvas.drawLine(left, headerY, right, headerY, placeholderLinePaint)
+                canvas.drawLine(left, summaryY, right, summaryY, placeholderLinePaint)
+                canvas.drawLine(CornellLayout.CUE_DIVIDER_X, headerY, CornellLayout.CUE_DIVIDER_X, summaryY, placeholderLinePaint)
             }
             PaperTemplate.BLANK -> Unit
         }

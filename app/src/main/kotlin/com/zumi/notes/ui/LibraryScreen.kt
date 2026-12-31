@@ -1130,6 +1130,25 @@ private fun TemplateCard(template: PaperTemplate, modifier: Modifier, onClick: (
                                 x += step
                             }
                         }
+                        PaperTemplate.CORNELL_DOTS -> {
+                            var y = step
+                            while (y < h) {
+                                var x = step
+                                while (x < w) {
+                                    drawCircle(Color(0xFF9AA2AE), radius = 1.1.dp.toPx(), center = Offset(x, y))
+                                    x += step
+                                }
+                                y += step
+                            }
+                            val divider = Color(0xFFA8B0BD)
+                            val dividerWidth = 1.dp.toPx()
+                            val headerY = h * 0.16f
+                            val summaryY = h * 0.80f
+                            val cueX = w * 0.30f
+                            drawLine(divider, Offset(0f, headerY), Offset(w, headerY), strokeWidth = dividerWidth)
+                            drawLine(divider, Offset(0f, summaryY), Offset(w, summaryY), strokeWidth = dividerWidth)
+                            drawLine(divider, Offset(cueX, headerY), Offset(cueX, summaryY), strokeWidth = dividerWidth)
+                        }
                     }
                 }
             }

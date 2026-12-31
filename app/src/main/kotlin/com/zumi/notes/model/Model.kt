@@ -33,11 +33,24 @@ enum class PaperTemplate(val id: String, val label: String) {
     BLANK("blank", "Blank"),
     LINED("lined", "Lined"),
     DOTTED("dotted", "Dotted"),
-    GRID("grid", "Grid");
+    GRID("grid", "Grid"),
+    CORNELL_DOTS("cornell_dots", "Cornell Dots");
 
     companion object {
         fun fromId(id: String?): PaperTemplate = entries.firstOrNull { it.id == id } ?: DOTTED
     }
+}
+
+/** Layout constants for the Cornell Dots template, in PDF points relative to a page's top-left. */
+object CornellLayout {
+    const val DOT_SPACING = 22f
+    const val DOT_RADIUS = 0.72f
+    const val MARGIN = 22f
+    const val HEADER_BOTTOM = 88f
+    const val CUE_DIVIDER_X = 176f
+    const val SUMMARY_HEIGHT = 144f
+
+    fun summaryDividerY(pageHeight: Float): Float = pageHeight - MARGIN - SUMMARY_HEIGHT
 }
 
 enum class NoteMode { ENDLESS, PAGED }

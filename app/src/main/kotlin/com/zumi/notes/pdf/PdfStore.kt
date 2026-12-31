@@ -27,6 +27,7 @@ import com.zumi.notes.model.NoteAnnotation
 import com.zumi.notes.model.NoteMetrics
 import com.zumi.notes.model.NoteMode
 import com.zumi.notes.model.PageInfo
+import com.zumi.notes.model.CornellLayout
 import com.zumi.notes.model.PaperTemplate
 import com.zumi.notes.model.Pt
 import java.io.ByteArrayOutputStream
@@ -890,32 +891,52 @@ object PdfStore {
                     cs.stroke()
                 }
                 PaperTemplate.DOTTED -> {
-                    cs.setNonStrokingColor(0.55f, 0.58f, 0.63f)
-                    val spacing = 22f
-                    val r = 0.72f
-                    val kappa = 0.5522848f * r
-                    var k = 1
-                    while (true) {
-                        val gy = k * spacing
-                        if (gy > top + h - 0.5f) break
-                        if (gy > top + 0.5f) {
-                            val y = h - (gy - top)
-                            var x = spacing
-                            while (x < w - 0.5f) {
-                                // A round dot, drawn as four Bézier curves.
-                                cs.moveTo(x + r, y)
-                                cs.curveTo(x + r, y + kappa, x + kappa, y + r, x, y + r)
-                                cs.curveTo(x - kappa, y + r, x - r, y + kappa, x - r, y)
-                                cs.curveTo(x - r, y - kappa, x - kappa, y - r, x, y - r)
-                                cs.curveTo(x + kappa, y - r, x + r, y - kappa, x + r, y)
-                                cs.fill()
-                                x += spacing
-                            }
-                        }
-                        k++
-                    }
+                    drawDotGrid(cs, top, w, h)
+                }
+                PaperTemplate.CORNELL_DOTS -> {
+                    drawDotGrid(cs, top, w, h)
+                    cs.setStrokingColor(0.66f, 0.69f, 0.74f)
+                    cs.setLineWidth(0.8f)
+                    val left = CornellLayout.MARGIN
+                    val right = w - CornellLayout.MARGIN
+                    val headerY = h - CornellLayout.HEADER_BOTTOM
+                    val summaryY = h - CornellLayout.summaryDividerY(h)
+                    cs.moveTo(left, headerY)
+                    cs.lineTo(right, headerY)
+                    cs.moveTo(left, summaryY)
+                    cs.lineTo(right, summaryY)
+                    cs.moveTo(CornellLayout.CUE_DIVIDER_X, headerY)
+                    cs.lineTo(CornellLayout.CUE_DIVIDER_X, summaryY)
+                    cs.stroke()
                 }
             }
+        }
+    }
+
+    private fun drawDotGrid(cs: PDPageContentStream, top: Float, w: Float, h: Float) {
+        cs.setNonStrokingColor(0.55f, 0.58f, 0.63f)
+        val spacing = CornellLayout.DOT_SPACING
+        val r = CornellLayout.DOT_RADIUS
+        val kappa = 0.5522848f * r
+        var k = 1
+        while (true) {
+            val gy = k * spacing
+            if (gy > top + h - 0.5f) break
+            if (gy > top + 0.5f) {
+                val y = h - (gy - top)
+                var x = spacing
+                while (x < w - 0.5f) {
+                    // A round dot, drawn as four Bézier curves.
+                    cs.moveTo(x + r, y)
+                    cs.curveTo(x + r, y + kappa, x + kappa, y + r, x, y + r)
+                    cs.curveTo(x - kappa, y + r, x - r, y + kappa, x - r, y)
+                    cs.curveTo(x - r, y - kappa, x - kappa, y - r, x, y - r)
+                    cs.curveTo(x + kappa, y - r, x + r, y - kappa, x + r, y)
+                    cs.fill()
+                    x += spacing
+                }
+            }
+            k++
         }
     }
 }
