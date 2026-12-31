@@ -167,7 +167,7 @@ GitHub Actions (`.github/workflows/android-ci.yml`) runs on every push to `main`
 - sets up JDK 17 and the Android SDK (platform 36 + build-tools 36.1.0);
 - builds the debug APK and the instrumentation test APK (`:app:assembleDebug :app:assembleDebugAndroidTest`);
 - runs `:app:lintDebug`;
-- uploads the debug APK as the `zumi-notes-debug-apk` workflow artifact (requires a GitHub login to download, and artifacts expire);
+- uploads the debug APK as the `zumi-notes-debug-apk` workflow artifact with 3-day retention (requires a GitHub login to download); this upload is skipped on tag pushes and manual release publishes because the APK is attached to the GitHub Release instead;
 - on version tags, or a manual run with **Publish a GitHub Release** checked, creates or updates a GitHub Release with the matching `release.json` changelog section as its notes and attaches `zumi-notes-<tag>-debug.apk`, giving a direct public download link such as `https://github.com/suzumi-nagata/zumi-notes/releases/download/v0.1.0/zumi-notes-v0.1.0-debug.apk`.
 
 Note that CI builds use the ephemeral debug keystore, so a newer CI build may need the previous one uninstalled before installing.
