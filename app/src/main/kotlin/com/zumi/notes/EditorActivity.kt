@@ -368,6 +368,7 @@ private fun EditorScreen(
     }
     var penColorIndex by remember { mutableIntStateOf(0) }
     var markerColorIndex by remember { mutableIntStateOf(0) }
+    var textColorExplicit by remember { mutableStateOf(false) }
     var colorPickerTarget by remember { mutableStateOf<Boolean?>(null) }
     var pendingColorRemoval by remember { mutableStateOf<ColorRemoval?>(null) }
     var penSizeIndex by remember { mutableIntStateOf(1) }
@@ -455,6 +456,7 @@ private fun EditorScreen(
             )
         }
         if (highlighter) markerColorIndex = idx else penColorIndex = idx
+        if (!highlighter && selectedTool == Tool.TEXT) textColorExplicit = true
         if (selectedTool == Tool.SELECT && ui.hasSelection) canvas?.applySelectionColor(clean)
         colorPickerTarget = null
     }
@@ -463,6 +465,7 @@ private fun EditorScreen(
         val list = if (highlighter) markerColorList else penColorList
         val builtin = if (highlighter) HIGHLIGHT_COLORS.size else PEN_COLORS.size
         if (index < builtin || index >= list.size) return
+        val removedPenSelection = !highlighter && penColorIndex == index
         list.removeAt(index)
         saveCustomColors(
             context,
@@ -481,6 +484,7 @@ private fun EditorScreen(
                 penColorIndex > index -> penColorIndex - 1
                 else -> penColorIndex.coerceAtMost(list.lastIndex)
             }
+            if (removedPenSelection && selectedTool == Tool.TEXT) textColorExplicit = false
         }
     }
 
@@ -583,16 +587,17 @@ private fun EditorScreen(
                 onSelectTool = { selectedTool = it },
                 selectedColor = if (selectionActive) (ui.selectionColor ?: (activeColor and 0xFFFFFF)) else activeColor and 0xFFFFFF,
                 paletteColors = toolbarPalette,
-                selectedColorIndex = if (selectionActive) {
-                    ui.selectionColor?.let { toolbarPalette.indexOf(it) } ?: -1
-                } else {
-                    if (paletteIsHighlighter) markerColorIndex else penColorIndex
+                selectedColorIndex = when {
+                    selectionActive -> ui.selectionColor?.let { toolbarPalette.indexOf(it) } ?: -1
+                    selectedTool == Tool.TEXT -> if (textColorExplicit) penColorIndex else -1
+                    else -> if (paletteIsHighlighter) markerColorIndex else penColorIndex
                 },
                 onSelectColor = { index ->
                     if (paletteIsHighlighter) markerColorIndex = index else penColorIndex = index
                     if (selectionActive) {
                         toolbarPalette.getOrNull(index)?.let { canvas?.applySelectionColor(it) }
                     }
+                    if (selectedTool == Tool.TEXT) textColorExplicit = true
                 },
                 onAddCustomColor = { colorPickerTarget = paletteIsHighlighter },
                 onRemoveCustomColor = { index ->
@@ -632,9 +637,18 @@ private fun EditorScreen(
                 hasTextSelection = ui.hasTextSelection && selectedTool == Tool.TEXT,
                 onApplyTextStyle = { type ->
                     val v = canvas ?: return@EditorToolbar
+                    val chosen = if (textColorExplicit) penColor else null
                     when (type) {
-                        AnnotationType.HIGHLIGHT -> v.applyTextMarkup(type, markerColor, MARKER_WIDTHS[markerSizeIndex])
-                        else -> v.applyTextMarkup(type, penColor, markupWidthFor(PEN_WIDTHS[penSizeIndex]))
+                        AnnotationType.HIGHLIGHT -> v.applyTextMarkup(
+                            type,
+                            chosen ?: markerColor,
+                            MARKER_WIDTHS[markerSizeIndex],
+                        )
+                        else -> v.applyTextMarkup(
+                            type,
+                            chosen ?: penColor,
+                            markupWidthFor(PEN_WIDTHS[penSizeIndex]),
+                        )
                     }
                 },
                 onClearTextSelection = { canvas?.clearTextSelection() },
@@ -885,24 +899,40 @@ private fun EditorToolbar(
             // Row 1 — colors and sizes (or a short hint for eraser/select)
             Box(Modifier.fillMaxWidth().height(38.dp), contentAlignment = Alignment.CenterStart) {
                 if (selectedTool == Tool.TEXT) {
-                    if (hasTextSelection) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (hasTextSelection) {
                             TextStyleChip("Highlight") { onApplyTextStyle(AnnotationType.HIGHLIGHT) }
                             TextStyleChip("Underline") { onApplyTextStyle(AnnotationType.UNDERLINE) }
                             TextStyleChip("Strikeout") { onApplyTextStyle(AnnotationType.STRIKEOUT) }
                             TextStyleChip("Squiggly") { onApplyTextStyle(AnnotationType.SQUIGGLY) }
+                            Box(Modifier.padding(horizontal = 2.dp).width(1.dp).height(22.dp).background(Line))
                         }
-                    } else {
-                        Text(
-                            "Drag across PDF text to select it",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Muted,
-                            modifier = Modifier.padding(start = 6.dp),
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(1.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            paletteColors.forEachIndexed { index, rgb ->
+                                ColorSwatch(
+                                    rgb = rgb,
+                                    selected = selectedColorIndex == index,
+                                    onClick = { onSelectColor(index) },
+                                    onLongClick = if (index >= PEN_COLORS.size) ({ onRemoveCustomColor(index) }) else null,
+                                )
+                            }
+                            CustomColorButton(onClick = onAddCustomColor)
+                        }
+                        if (!hasTextSelection) {
+                            Text(
+                                "Drag across PDF text to select it",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Muted,
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
                     }
                 } else if (showColors || isEraser) {
                     Row(
