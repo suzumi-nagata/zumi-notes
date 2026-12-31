@@ -10,6 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zumi.notes.editor.NoteCanvasView
 import com.zumi.notes.model.AnnotationType
 import com.zumi.notes.model.PaperTemplate
+import com.zumi.notes.model.Tool
 import com.zumi.notes.pdf.PdfStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -85,6 +86,63 @@ class StylusPalmTest {
     }
 
     @Test
+    fun lassoSelectsDrawnStrokeAndDeletesIt() {
+        val view = createView()
+        val s0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN, 150f, 200f, s0, s0),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 200f, 230f, s0, s0 + 16),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 250f, 260f, s0, s0 + 32),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_UP, 250f, 260f, s0, s0 + 48),
+        )
+        assertEquals(1, view.annotationCountForTest())
+
+        view.setTool(Tool.SELECT, 0x1F2430, 2.4f)
+        // Right after the stylus lifts, single-finger input is treated as palm-guard pan; wait
+        // out the palm guard before lassoing with a finger.
+        SystemClock.sleep(1500)
+        val t0 = SystemClock.uptimeMillis()
+        // Draw a freehand lasso enclosing the stroke.
+        send(
+            view,
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_DOWN, 80f, 140f, t0, t0),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 320f, 140f, t0, t0 + 10),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 320f, 330f, t0, t0 + 20),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 80f, 330f, t0, t0 + 30),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 80f, 150f, t0, t0 + 40),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_UP, 80f, 150f, t0, t0 + 50),
+        )
+        assertEquals(1, view.selectedCountForTest())
+
+        // A lasso in an empty area clears the selection.
+        val t1 = t0 + 100
+        send(
+            view,
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_DOWN, 500f, 100f, t1, t1),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 620f, 100f, t1, t1 + 10),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 620f, 200f, t1, t1 + 20),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 500f, 200f, t1, t1 + 30),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_UP, 500f, 110f, t1, t1 + 40),
+        )
+        assertEquals(0, view.selectedCountForTest())
+
+        // Lasso again and delete the selection.
+        val t2 = t1 + 100
+        send(
+            view,
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_DOWN, 80f, 140f, t2, t2),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 320f, 140f, t2, t2 + 10),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 320f, 330f, t2, t2 + 20),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 80f, 330f, t2, t2 + 30),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_UP, 80f, 150f, t2, t2 + 40),
+        )
+        assertEquals(1, view.selectedCountForTest())
+        view.deleteSelection()
+        assertEquals(0, view.annotationCountForTest())
+    }
+
+    @Test
     fun twoFingerPinchZoomsEvenInTwoFingerOnlyMode() {
         val view = createView()
         view.twoFingerOnly = true
@@ -108,6 +166,32 @@ class StylusPalmTest {
             "pinch should zoom in: scale=${view.scaleForTest()} min=$minScale",
             view.scaleForTest() > minScale * 1.4f,
         )
+    }
+
+    @Test
+    fun parallelTwoFingerScrollDoesNotZoomFromSmallSpanChanges() {
+        val view = createView()
+        view.bottomInsetPx = 400f
+        val minScale = view.scaleForTest()
+        val t0 = SystemClock.uptimeMillis()
+        val down = MotionEvent.ACTION_DOWN
+        val pDown = MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        val pUp = MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+        send(
+            view,
+            multiEvent(down, t0, t0, 0 to (400f to 800f)),
+            multiEvent(pDown, t0, t0 + 10, 0 to (400f to 800f), 1 to (600f to 800f)),
+            // Fingers slide up together (scrolling down); their span shrinks by 20px (inside the
+            // 9%/16dp dead zone).
+            multiEvent(MotionEvent.ACTION_MOVE, t0, t0 + 20, 0 to (410f to 700f), 1 to (590f to 700f)),
+            multiEvent(MotionEvent.ACTION_MOVE, t0, t0 + 30, 0 to (410f to 600f), 1 to (590f to 600f)),
+            multiEvent(MotionEvent.ACTION_MOVE, t0, t0 + 40, 0 to (415f to 500f), 1 to (585f to 500f)),
+            multiEvent(pUp, t0, t0 + 50, 0 to (415f to 500f)),
+            multiEvent(MotionEvent.ACTION_UP, t0, t0 + 60, 0 to (415f to 500f)),
+        )
+        assertEquals(0, view.annotationCountForTest())
+        assertEquals("parallel two-finger scroll must not zoom", minScale, view.scaleForTest(), 0.001f)
+        assertTrue("expected the page to scroll, scrollY=${view.scrollYForTest()}", view.scrollYForTest() < -50f)
     }
 
     @Test

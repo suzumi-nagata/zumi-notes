@@ -211,6 +211,54 @@ object Geometry {
         return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
     }
 
+    fun pathLength(path: List<Pt>): Float {
+        var len = 0f
+        for (i in 1 until path.size) {
+            len += hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y)
+        }
+        return len
+    }
+
+    /** Ray-casting point-in-polygon test. The polygon is implicitly closed. */
+    fun pointInPolygon(p: Pt, polygon: List<Pt>): Boolean {
+        if (polygon.size < 3) return false
+        var inside = false
+        var j = polygon.size - 1
+        for (i in polygon.indices) {
+            val pi = polygon[i]
+            val pj = polygon[j]
+            if ((pi.y > p.y) != (pj.y > p.y)) {
+                val xCross = (pj.x - pi.x) * (p.y - pi.y) / (pj.y - pi.y) + pi.x
+                if (p.x < xCross) inside = !inside
+            }
+            j = i
+        }
+        return inside
+    }
+
+    /** True when any point along the annotation's centreline lies inside the lasso polygon. */
+    fun annotationInsidePolygon(ann: NoteAnnotation, polygon: List<Pt>): Boolean {
+        if (polygon.size < 3) return false
+        for (path in ann.paths) {
+            if (path.isEmpty()) continue
+            if (path.size == 1) {
+                if (pointInPolygon(path[0], polygon)) return true
+                continue
+            }
+            for (i in 0 until path.size - 1) {
+                val a = path[i]
+                val b = path[i + 1]
+                val len = hypot(b.x - a.x, b.y - a.y)
+                val steps = max(1, kotlin.math.ceil(len / 3f).toInt())
+                for (s in 0..steps) {
+                    val t = s.toFloat() / steps
+                    if (pointInPolygon(Pt(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), polygon)) return true
+                }
+            }
+        }
+        return false
+    }
+
     fun normalizeLeftToRight(start: Pt, end: Pt): Pair<Pt, Pt> =
         if (start.x <= end.x) start to end else end to start
 

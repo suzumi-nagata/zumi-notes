@@ -3,6 +3,7 @@ package com.zumi.notes.vault
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -14,6 +15,11 @@ data class VaultEntry(
     val isFolder: Boolean,
     val modified: Long,
     val size: Long,
+)
+
+data class FolderOption(
+    val dir: DocumentFile,
+    val label: String,
 )
 
 class VaultStore(private val context: Context) {
@@ -105,6 +111,117 @@ class VaultStore(private val context: Context) {
             dir.createDirectory(clean)
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * Renames a note or folder inside the current directory. Returns an error message, or null
+     * on success. PDF notes get ".pdf" appended when the new name does not end with it.
+     */
+    fun rename(entry: VaultEntry, newNameInput: String, siblings: List<VaultEntry>): String? {
+        var newName = newNameInput.trim()
+        if (newName.isEmpty()) return "Name can't be empty"
+        if (newName.startsWith(".")) return "Name can't start with a dot"
+        if (newName.contains('/') || newName.contains('\\')) return "Name can't contain slashes"
+        if (!entry.isFolder && !newName.lowercase(Locale.US).endsWith(".pdf")) {
+            newName += ".pdf"
+        }
+        if (newName == entry.name) return null
+        if (siblings.any { it.file.uri != entry.file.uri && it.name.equals(newName, ignoreCase = true) }) {
+            return "Something named \"$newName\" already exists here"
+        }
+        val ok = try {
+            entry.file.renameTo(newName)
+        } catch (_: Exception) {
+            false
+        }
+        return if (ok) null else "Could not rename \"${entry.name}\""
+    }
+
+    /** Permanently deletes a note. Returns an error message, or null on success. */
+    fun delete(entry: VaultEntry): String? {
+        if (entry.isFolder) return "Folders can't be deleted here yet"
+        val ok = try {
+            entry.file.delete()
+        } catch (_: Exception) {
+            false
+        }
+        return if (ok) null else "Could not delete \"${entry.name}\""
+    }
+
+    /** All subfolders of the vault (including the root), except [excludeDir]. */
+    fun listFolderOptions(root: DocumentFile, rootLabel: String, excludeDir: DocumentFile): List<FolderOption> {
+        val out = ArrayList<FolderOption>()
+        fun walk(dir: DocumentFile, label: String, depth: Int) {
+            if (dir.uri != excludeDir.uri) out.add(FolderOption(dir, label))
+            if (depth >= 8) return
+            val children = try {
+                dir.listFiles()
+            } catch (_: Exception) {
+                return
+            }
+            children.filter { it.isDirectory }
+                .sortedBy { (it.name ?: "").lowercase(Locale.US) }
+                .forEach { child ->
+                    val name = child.name ?: return@forEach
+                    if (!name.startsWith(".")) walk(child, "$label / $name", depth + 1)
+                }
+        }
+        walk(root, rootLabel, 0)
+        return out
+    }
+
+    /**
+     * Moves a file from [sourceParent] into [targetDir]. Uses the provider's native move when
+     * available and falls back to copy + delete. Returns an error message, or null on success.
+     */
+    fun moveFile(entry: VaultEntry, sourceParent: DocumentFile, targetDir: DocumentFile): String? {
+        if (entry.isFolder) return "Folders can't be moved yet"
+        val name = entry.name
+        if (sourceParent.uri == targetDir.uri) return "The file is already in that folder"
+        val existing = try {
+            targetDir.listFiles()
+        } catch (_: Exception) {
+            emptyArray()
+        }
+        if (existing.any { it.name.equals(name, ignoreCase = true) }) {
+            return "\"$name\" already exists in that folder"
+        }
+
+        // 1) Ask the document provider to move the document (cheap, instant).
+        val nativeMoved = try {
+            DocumentsContract.moveDocument(context.contentResolver, entry.file.uri, sourceParent.uri, targetDir.uri) != null
+        } catch (_: Exception) {
+            false
+        }
+        if (nativeMoved) return null
+
+        // 2) Fallback for providers without move support: copy bytes, then delete the original.
+        var dest: DocumentFile? = null
+        try {
+            dest = targetDir.createFile(entry.file.type ?: "application/pdf", name)
+                ?: return "Could not create \"$name\" in that folder"
+            val input = context.contentResolver.openInputStream(entry.file.uri)
+                ?: run {
+                    dest.delete()
+                    return "Could not read \"$name\""
+                }
+            val output = context.contentResolver.openOutputStream(dest.uri, "wt")
+                ?: run {
+                    input.close()
+                    dest.delete()
+                    return "Could not write to that folder"
+                }
+            input.use { i -> output.use { o -> i.copyTo(o, 64 * 1024) } }
+            val deleted = entry.file.delete()
+            if (!deleted) {
+                dest.delete()
+                return "Copied \"$name\", but could not remove the original file"
+            }
+            return null
+        } catch (e: Exception) {
+            runCatching { dest?.delete() }
+            return e.message ?: "Could not move \"$name\""
         }
     }
 

@@ -21,7 +21,8 @@ Version 0.1.0 — an early but working prototype. Built and exercised on an Andr
 ### Vault (library)
 
 - Pick any folder with the system folder picker (Storage Access Framework). The grant is persisted; no storage permissions are requested.
-- Notes and subfolders appear in the library. Folders can be created in-app; PDFs and folders added from a file manager or a sync tool show up after a refresh.
+- Notes and subfolders appear in the library. PDFs and folders added from a file manager or a sync tool show up after a refresh.
+- **Subfolder management:** create folders with the top-bar folder button or the ⋮ menu, rename notes and folders from each row’s ⋮ menu, move PDFs into any other folder in the vault (⋮ → **Move to…**), and delete notes (⋮ → **Delete**, with a confirmation dialog). Moving uses the document provider’s native move when available and falls back to copy + delete. Name collisions are rejected with an inline message.
 - **New note** creates an endless A4 PDF in the current folder with one of four paper templates: Blank, Lined, Dotted or Grid.
 - Tapping any PDF opens it in the editor. PDFs not created by Zumi Notes open in fixed-page mode.
 
@@ -30,12 +31,14 @@ Version 0.1.0 — an early but working prototype. Built and exercised on an Andr
 - **Endless vertical paper** for Zumi notes: starts at the top, grows downward, has no margins and no “add page” button. Dragging past the bottom edge of the last page materialises the next page. Writing near the bottom of the last page also prepares the next page so a stroke can continue across it.
 - **Page-break indicators** (on by default): a dashed seam and a `PAGE n` pill mark every hidden boundary between PDF pages. They are a UI overlay only — never saved into the PDF, never printed. The toggle lives in the top bar and the ⋮ menu.
 - **Tools** in one bottom toolbar: Pen, Highlighter, Underline, Strikeout, Squiggly (wavy underline), Eraser, Select.
-  - Pen, Underline, Strikeout and Squiggly share 8 colours and 3 line widths; Highlighter has 5 colours and 3 thicknesses.
+  - Pen, Underline, Strikeout and Squiggly share 8 colors and 3 line widths; Highlighter has 5 colors and 3 thicknesses.
+  - **Custom colors:** the rainbow swatch at the end of the palette opens an HSV picker (saturation/value square, hue strip and hex field). Up to 4 recent custom colors are appended to the pen or highlighter palette and remembered between sessions.
   - Eraser removes whole strokes/objects as you drag over them.
-  - Select: drag a box to select, drag inside the selection to move it, Delete removes it. Selection groups segments that share a logical stroke id, even across a page seam.
+  - Select: draw a freehand **lasso** around items to select them; drag inside the selection to move it, Delete removes it. Selection groups segments that share a logical stroke id, even across a page seam.
   - Undo / Redo (up to 60 steps) for strokes, erases, moves and deletes.
 - **S Pen first**: the stylus draws, fingers scroll/pinch-zoom. A second finger during a finger-drawn stroke switches to pinch/pan and discards the unfinished mark. Finger and palm touches are ignored completely while the stylus is down or hovering, even if “Draw with finger” is enabled (tested with split touch streams in `StylusPalmTest`).
 - **Two-finger mode** (hand button in the top bar, also in the ⋮ menu, persisted across notes): like Samsung Notes’ S Pen-only mode — a single finger never scrolls, zooms or selects the page; two fingers are needed to pan and zoom. The stylus keeps working normally, including Select. A snackbar confirms when it is switched on. It and “Draw with finger” are mutually exclusive.
+- **Zoom has a dead zone:** two-finger scrolling ignores small changes in finger spacing (up to 16 dp / 9% of the initial span) so sliding two fingers pans the page instead of zooming; pinch zoom engages smoothly only once the span really changes.
 - **Draw with finger** (⋮ menu, off by default) makes one-finger input draw with the current tool; two fingers still pan/zoom. Useful without the S Pen and for testing.
 - **Smooth rendering while scrolling and zooming**: PDF pages are rendered off the main thread with a coalescing queue limited to visible pages and their neighbours, and prefetched ahead of the viewport. When zooming, Zumi keeps displaying the already-rendered bitmap (scaled) while the sharper one is generated after the pinch settles, and endless pages have an instant drawn paper-pattern placeholder, so pages don’t flash blank. Appending a page keeps existing page bitmaps cached.
 - **Autosave** ~0.9 s after every change and on leaving the editor; the top bar shows `Saved` / `Saving…` / `Save failed — tap to retry`.
@@ -75,8 +78,8 @@ PDF has no infinite page. Zumi Notes keeps the **visible** surface continuous an
 - **Unsupported PDF annotations are preserved but not drawn.** Links, stamps, text notes, form fields and other annotation types stay in the file when Zumi Notes saves, but the editor only renders the five types above. Links are not clickable in the editor.
 - **Rotated PDF pages** (`/Rotate` 90/180/270) are not handled correctly for imported files; Zumi-created pages are unrotated A4.
 - **Encrypted / password-protected PDFs** cannot be opened yet (the editor shows an error).
-- **No text tool, shapes, images, page deletion/reordering, lasso freeform, or handwriting search.** Select is a rectangle marquee, not a lasso.
-- **No library thumbnails, rename or delete.** Use the file manager or add them later; folders can be created in-app.
+- **No text tool, shapes, images, page deletion/reordering, or handwriting search.**
+- **No library thumbnails, folder deletion, folder moving, or reordering.** Notes can be renamed, moved or deleted in-app; folders can be created and renamed; note reordering still uses the file manager.
 - **OneDrive is not integrated.** The app only knows local folders exposed through SAF. For the sister’s OneDrive workflow, use a folder-sync bridge on Android that keeps a local folder in sync with OneDrive (the app needs no cloud code), or add Microsoft Graph sync as a separate layer.
 - **Syncthing conflicts** are ordinary file conflicts; Zumi Notes does not merge edits made on two devices while offline.
 - **Zoom sharpness is capped**: page bitmaps are rendered up to 2048 px wide, so extreme zoom levels show an upscaled page. Tiled rendering is the next step if crispness at high zoom matters.
@@ -128,6 +131,8 @@ adb shell am instrument -w -e class com.zumi.notes.StylusPalmTest \
 4. Single-finger dragging scrolls the page when two-finger mode is off.
 5. A two-finger pinch zooms in even in two-finger mode.
 6. Finger strokes draw normally when no stylus is active and finger drawing is enabled.
+7. A freehand lasso selects an enclosed stroke, an empty-area lasso clears the selection, and deleting removes it.
+8. A parallel two-finger scroll with a small span change pans the page without zooming.
 
 The PDF round-trip was additionally checked manually during development with a generated two-page lecture PDF and pypdf/Poppler: split strokes remain exactly one `/Ink` object per page after reopen and re-save; highlights re-open as one stroke; text, links and existing Highlight/Underline/StrikeOut/Squiggly annotations survive a Zumi save.
 

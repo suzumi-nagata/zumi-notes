@@ -1,6 +1,7 @@
 package com.zumi.notes
 
 import android.content.Context
+import android.graphics.Color as AndroidColor
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -12,6 +13,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,6 +52,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -57,6 +63,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -65,20 +72,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -102,6 +114,8 @@ import com.zumi.notes.ui.ZumiTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
+import kotlin.math.roundToInt
 
 private val PEN_COLORS = listOf(
     0x1F2430, 0x2563EB, 0xDC2626, 0x0E9F6E,
@@ -117,6 +131,43 @@ private fun markupWidthFor(penWidth: Float): Float = when {
     penWidth < 2f -> 1.3f
     penWidth < 3f -> 1.9f
     else -> 2.8f
+}
+
+private const val MAX_CUSTOM_COLORS = 4
+private const val EDITOR_PREFS = "zumi_editor"
+private const val PREF_CUSTOM_PEN = "custom_pen_colors"
+private const val PREF_CUSTOM_MARKER = "custom_marker_colors"
+
+private fun rgbToHsv(rgb: Int): FloatArray {
+    val hsv = FloatArray(3)
+    AndroidColor.colorToHSV(0xFF000000.toInt() or (rgb and 0xFFFFFF), hsv)
+    return hsv
+}
+
+private fun hsvToRgbInt(hue: Float, saturation: Float, value: Float): Int =
+    AndroidColor.HSVToColor(
+        floatArrayOf(
+            hue.coerceIn(0f, 359.999f),
+            saturation.coerceIn(0f, 1f),
+            value.coerceIn(0f, 1f),
+        )
+    ) and 0xFFFFFF
+
+private fun formatHexColor(rgb: Int): String = String.format(Locale.US, "#%06X", rgb and 0xFFFFFF)
+
+private fun loadCustomColors(context: Context, key: String): List<Int> {
+    val raw = context.getSharedPreferences(EDITOR_PREFS, Context.MODE_PRIVATE).getString(key, null) ?: return emptyList()
+    return raw.split(',').mapNotNull { part ->
+        val s = part.trim()
+        if (s.isEmpty()) null else s.toIntOrNull(16)?.and(0xFFFFFF)
+    }
+}
+
+private fun saveCustomColors(context: Context, key: String, colors: List<Int>) {
+    context.getSharedPreferences(EDITOR_PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putString(key, colors.joinToString(",") { String.format(Locale.US, "%06X", it and 0xFFFFFF) })
+        .apply()
 }
 
 class EditorActivity : ComponentActivity() {
@@ -282,8 +333,21 @@ private fun EditorScreen(
     var ui by remember { mutableStateOf(EditorUiState(endless = loaded.mode == com.zumi.notes.model.NoteMode.ENDLESS, pageCount = loaded.metrics.pages.size)) }
 
     var selectedTool by remember { mutableStateOf(Tool.PEN) }
+    val penColorList = remember {
+        mutableStateListOf<Int>().apply {
+            addAll(PEN_COLORS)
+            addAll(loadCustomColors(context, PREF_CUSTOM_PEN))
+        }
+    }
+    val markerColorList = remember {
+        mutableStateListOf<Int>().apply {
+            addAll(HIGHLIGHT_COLORS)
+            addAll(loadCustomColors(context, PREF_CUSTOM_MARKER))
+        }
+    }
     var penColorIndex by remember { mutableIntStateOf(0) }
     var markerColorIndex by remember { mutableIntStateOf(0) }
+    var colorPickerTarget by remember { mutableStateOf<Boolean?>(null) }
     var penSizeIndex by remember { mutableIntStateOf(1) }
     var markerSizeIndex by remember { mutableIntStateOf(1) }
     var drawWithFinger by remember { mutableStateOf(initialFingerDraw) }
@@ -293,11 +357,9 @@ private fun EditorScreen(
     var toolbarHeightPx by remember { mutableIntStateOf(0) }
     var exiting by remember { mutableStateOf(false) }
 
-    val activeColor: Int = when (selectedTool) {
-        Tool.HIGHLIGHTER -> HIGHLIGHT_COLORS[markerColorIndex]
-        Tool.ERASER, Tool.SELECT -> PEN_COLORS[penColorIndex]
-        else -> PEN_COLORS[penColorIndex]
-    }
+    val penColor: Int = penColorList[penColorIndex.coerceIn(0, penColorList.lastIndex)]
+    val markerColor: Int = markerColorList[markerColorIndex.coerceIn(0, markerColorList.lastIndex)]
+    val activeColor: Int = if (selectedTool == Tool.HIGHLIGHTER) markerColor else penColor
     val activeWidth: Float = when (selectedTool) {
         Tool.HIGHLIGHTER -> MARKER_WIDTHS[markerSizeIndex]
         Tool.UNDERLINE, Tool.STRIKEOUT, Tool.SQUIGGLY -> markupWidthFor(PEN_WIDTHS[penSizeIndex])
@@ -331,6 +393,34 @@ private fun EditorScreen(
             twoFingerOnly = false
             persistTwoFinger(false)
         }
+    }
+
+    fun addCustomColor(rgb: Int) {
+        val highlighter = colorPickerTarget == true ||
+            (colorPickerTarget == null && selectedTool == Tool.HIGHLIGHTER)
+        val list = if (highlighter) markerColorList else penColorList
+        val builtin = if (highlighter) HIGHLIGHT_COLORS.size else PEN_COLORS.size
+        val clean = rgb and 0xFFFFFF
+        var idx = list.indexOf(clean)
+        if (idx < 0) {
+            while (list.size - builtin >= MAX_CUSTOM_COLORS) {
+                list.removeAt(builtin)
+                if (highlighter) {
+                    if (markerColorIndex >= builtin) markerColorIndex = (markerColorIndex - 1).coerceAtLeast(0)
+                } else {
+                    if (penColorIndex >= builtin) penColorIndex = (penColorIndex - 1).coerceAtLeast(0)
+                }
+            }
+            list.add(clean)
+            idx = list.lastIndex
+            saveCustomColors(
+                context,
+                if (highlighter) PREF_CUSTOM_MARKER else PREF_CUSTOM_PEN,
+                list.drop(builtin),
+            )
+        }
+        if (highlighter) markerColorIndex = idx else penColorIndex = idx
+        colorPickerTarget = null
     }
 
     fun exitWithSave() {
@@ -412,11 +502,12 @@ private fun EditorScreen(
                 selectedTool = selectedTool,
                 onSelectTool = { selectedTool = it },
                 selectedColor = activeColor and 0xFFFFFF,
-                paletteColors = if (selectedTool == Tool.HIGHLIGHTER) HIGHLIGHT_COLORS else PEN_COLORS,
+                paletteColors = if (selectedTool == Tool.HIGHLIGHTER) markerColorList else penColorList,
                 selectedColorIndex = if (selectedTool == Tool.HIGHLIGHTER) markerColorIndex else penColorIndex,
                 onSelectColor = { index ->
                     if (selectedTool == Tool.HIGHLIGHTER) markerColorIndex = index else penColorIndex = index
                 },
+                onAddCustomColor = { colorPickerTarget = selectedTool == Tool.HIGHLIGHTER },
                 selectedSizeIndex = if (selectedTool == Tool.HIGHLIGHTER) markerSizeIndex else penSizeIndex,
                 onSelectSize = { index ->
                     if (selectedTool == Tool.HIGHLIGHTER) markerSizeIndex = index else penSizeIndex = index
@@ -433,6 +524,14 @@ private fun EditorScreen(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 170.dp),
             )
         }
+    }
+
+    colorPickerTarget?.let { highlighter ->
+        ColorPickerDialog(
+            initialColor = if (highlighter) markerColor else penColor,
+            onDismiss = { colorPickerTarget = null },
+            onApply = { rgb -> addCustomColor(rgb) },
+        )
     }
 }
 
@@ -568,6 +667,7 @@ private fun EditorToolbar(
     paletteColors: List<Int>,
     selectedColorIndex: Int,
     onSelectColor: (Int) -> Unit,
+    onAddCustomColor: () -> Unit,
     selectedSizeIndex: Int,
     onSelectSize: (Int) -> Unit,
     canUndo: Boolean,
@@ -622,12 +722,13 @@ private fun EditorToolbar(
                                     onClick = { onSelectColor(index) },
                                 )
                             }
+                            CustomColorButton(onClick = onAddCustomColor)
                         }
                     }
                 } else {
                     Text(
                         if (selectedTool == Tool.ERASER) "Drag over a stroke to erase it"
-                        else "Drag a box to select · drag the selection to move it",
+                        else "Draw around items to select · drag the selection to move it",
                         style = MaterialTheme.typography.bodySmall,
                         color = Muted,
                         modifier = Modifier.padding(start = 6.dp),
@@ -688,6 +789,191 @@ private fun SizeButton(index: Int, selected: Boolean, color: Color, big: Boolean
             Modifier.size((radii[index] * 2f).dp).clip(CircleShape)
                 .background(if (selected) color else color.copy(alpha = 0.55f))
         )
+    }
+}
+
+@Composable
+private fun CustomColorButton(onClick: () -> Unit) {
+    Box(
+        Modifier.size(31.dp).clip(CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(20.dp).clip(CircleShape)
+                .background(
+                    Brush.sweepGradient(
+                        listOf(
+                            Color(0xFFE53935), Color(0xFFFB8C00), Color(0xFFFDD835),
+                            Color(0xFF43A047), Color(0xFF00ACC1), Color(0xFF3949AB),
+                            Color(0xFF8E24AA), Color(0xFFD81B60), Color(0xFFE53935),
+                        )
+                    )
+                )
+                .border(1.dp, Color(0x33000000), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Outlined.Palette,
+                contentDescription = "Pick a custom color",
+                tint = Color.White,
+                modifier = Modifier.size(13.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColorPickerDialog(
+    initialColor: Int,
+    onDismiss: () -> Unit,
+    onApply: (Int) -> Unit,
+) {
+    val initialHsv = remember(initialColor) { rgbToHsv(initialColor) }
+    var hue by remember { mutableStateOf(initialHsv[0]) }
+    var sat by remember { mutableStateOf(initialHsv[1]) }
+    var value by remember { mutableStateOf(initialHsv[2]) }
+    var hexText by remember { mutableStateOf(formatHexColor(initialColor)) }
+
+    fun applyHsv(newHue: Float, newSat: Float, newValue: Float, updateHex: Boolean = true) {
+        hue = newHue.coerceIn(0f, 359.99f)
+        sat = newSat.coerceIn(0f, 1f)
+        value = newValue.coerceIn(0f, 1f)
+        if (updateHex) hexText = formatHexColor(hsvToRgbInt(hue, sat, value))
+    }
+
+    val currentRgb = hsvToRgbInt(hue, sat, value)
+    val currentColor = Color(0xFF000000.toInt() or currentRgb)
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = Card,
+            border = BorderStroke(1.dp, Line),
+            shadowElevation = 12.dp,
+        ) {
+            Column(Modifier.widthIn(min = 300.dp, max = 360.dp).padding(20.dp)) {
+                Text("Custom color", style = MaterialTheme.typography.titleLarge, color = Ink)
+                Spacer(Modifier.height(14.dp))
+
+                // Saturation / value square.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(168.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .pointerInput(hue) {
+                            fun handle(pos: Offset) {
+                                val s = (pos.x / size.width).coerceIn(0f, 1f)
+                                val v = (1f - pos.y / size.height).coerceIn(0f, 1f)
+                                applyHsv(hue, s, v)
+                            }
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                handle(down.position)
+                                down.consume()
+                                drag(down.id) { change ->
+                                    handle(change.position)
+                                    change.consume()
+                                }
+                            }
+                        }
+                ) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawRect(Color(0xFF000000.toInt() or hsvToRgbInt(hue, 1f, 1f)))
+                        drawRect(brush = Brush.horizontalGradient(listOf(Color.White, Color.Transparent)))
+                        drawRect(brush = Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
+                        val cx = (sat.coerceIn(0f, 1f) * size.width)
+                        val cy = ((1f - value.coerceIn(0f, 1f)) * size.height)
+                        drawCircle(Color.Black.copy(alpha = 0.45f), radius = 11.dp.toPx(), center = Offset(cx, cy), style = Stroke(2.5.dp.toPx()))
+                        drawCircle(Color.White, radius = 9.dp.toPx(), center = Offset(cx, cy), style = Stroke(2.5.dp.toPx()))
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                // Hue strip.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(26.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .pointerInput(Unit) {
+                            fun handle(pos: Offset) {
+                                val h = (pos.x / size.width).coerceIn(0f, 1f) * 359.99f
+                                applyHsv(h, sat, value)
+                            }
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                handle(down.position)
+                                down.consume()
+                                drag(down.id) { change ->
+                                    handle(change.position)
+                                    change.consume()
+                                }
+                            }
+                        }
+                ) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    Color(0xFFFF0000), Color(0xFFFFFF00), Color(0xFF00FF00),
+                                    Color(0xFF00FFFF), Color(0xFF0000FF), Color(0xFFFF00FF),
+                                    Color(0xFFFF0000),
+                                )
+                            )
+                        )
+                        val pad = 11.dp.toPx()
+                        val cx = (hue / 360f * size.width).coerceIn(pad, size.width - pad)
+                        drawCircle(Color.Black.copy(alpha = 0.35f), radius = 10.5.dp.toPx(), center = Offset(cx, size.height / 2f), style = Stroke(3.5.dp.toPx()))
+                        drawCircle(Color.White, radius = 9.dp.toPx(), center = Offset(cx, size.height / 2f), style = Stroke(3.dp.toPx()))
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                            .background(currentColor)
+                            .border(1.dp, Line, RoundedCornerShape(12.dp))
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    OutlinedTextField(
+                        value = hexText,
+                        onValueChange = { input ->
+                            var cleaned = input.uppercase(Locale.US)
+                            if (!cleaned.startsWith("#")) cleaned = "#$cleaned"
+                            cleaned = cleaned.filter { it == '#' || it in "0123456789ABCDEF" }.take(7)
+                            hexText = cleaned
+                            val digits = cleaned.removePrefix("#")
+                            if (digits.length == 6) {
+                                val parsed = digits.toIntOrNull(16)
+                                if (parsed != null) {
+                                    val hsv = rgbToHsv(parsed)
+                                    applyHsv(hsv[0], hsv[1], hsv[2], updateHex = false)
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        label = { Text("Hex") },
+                        textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 15.sp),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onDismiss) { Text("Cancel", color = Muted) }
+                    Spacer(Modifier.width(6.dp))
+                    Button(
+                        onClick = { onApply(currentRgb) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Vermilion, contentColor = Color.White),
+                    ) { Text("Use color") }
+                }
+            }
+        }
     }
 }
 

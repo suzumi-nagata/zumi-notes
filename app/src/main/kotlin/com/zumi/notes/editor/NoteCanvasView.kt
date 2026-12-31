@@ -149,9 +149,8 @@ class NoteCanvasView @JvmOverloads constructor(
     private var moveStart = Pt(0f, 0f)
     private var moveOriginBounds: RectF? = null
     private var moveApplied = false
-    private var marqueeStart = Pt(0f, 0f)
-    private var marqueeEnd = Pt(0f, 0f)
-    private var marqueeActive = false
+    private val lassoPoints = ArrayList<Pt>()
+    private var lassoActive = false
     private var lastCentroid: Pt? = null
     private var lastSpan = 0f
     private var lastPointerCount = 0
@@ -159,6 +158,9 @@ class NoteCanvasView @JvmOverloads constructor(
     private var gestureBlockSingleFinger = false
     private var panSlopReached = false
     private var slopAccum = 0f
+    private var pinchBaselineValid = false
+    private var pinchBaselineSpan = 0f
+    private var pinchBaselineScale = 1f
     private var suppressPageRendering = false
     private var velocityTracker: VelocityTracker? = null
     private var overscrollPull = 0f
@@ -369,6 +371,7 @@ class NoteCanvasView @JvmOverloads constructor(
     fun annotationsForTest(): List<NoteAnnotation> = annotations.toList()
     fun scrollYForTest(): Float = scrollY
     fun scaleForTest(): Float = scale
+    fun selectedCountForTest(): Int = selectedSids.size
 
     private fun isClean(): Boolean =
         saveStatus == SaveStatus.SAVED && !saveInFlight && changeCounter == savedCounter && metrics.pages.size == savedPageCount
@@ -577,13 +580,16 @@ class NoteCanvasView @JvmOverloads constructor(
             }
         }
 
-        // Marquee rectangle.
-        if (interaction == Interaction.MARQUEE && marqueeActive) {
-            val r = RectF(min(marqueeStart.x, marqueeEnd.x), min(marqueeStart.y, marqueeEnd.y), max(marqueeStart.x, marqueeEnd.x), max(marqueeStart.y, marqueeEnd.y))
-            canvas.drawRect(r, selectionFillPaint)
-            selectionStrokePaint.strokeWidth = 1.5f / scale
+        // Freehand lasso trail.
+        if (interaction == Interaction.MARQUEE && lassoActive && lassoPoints.size >= 2) {
+            val path = Path()
+            path.moveTo(lassoPoints[0].x, lassoPoints[0].y)
+            for (i in 1 until lassoPoints.size) {
+                path.lineTo(lassoPoints[i].x, lassoPoints[i].y)
+            }
+            selectionStrokePaint.strokeWidth = 1.6f / scale
             selectionStrokePaint.pathEffect = DashPathEffect(floatArrayOf(7f / scale, 5f / scale), 0f)
-            canvas.drawRect(r, selectionStrokePaint)
+            canvas.drawPath(path, selectionStrokePaint)
         }
         canvas.restore()
 
@@ -927,6 +933,7 @@ class NoteCanvasView @JvmOverloads constructor(
             lastCentroid = null
             lastSpan = 0f
             lastPointerCount = event.pointerCount
+            capturePinchBaseline(event)
             gestureHadMulti = true
             return
         }
@@ -959,6 +966,7 @@ class NoteCanvasView @JvmOverloads constructor(
             lastCentroid = null
             lastSpan = 0f
             lastPointerCount = event.pointerCount - 1
+            pinchBaselineValid = false
             gestureHadMulti = true
             velocityTracker?.addMovement(event)
             return
@@ -1033,7 +1041,8 @@ class NoteCanvasView @JvmOverloads constructor(
         activeSourceStylus = false
         eraserCursor = null
         eraserCursorScreen = null
-        marqueeActive = false
+        lassoActive = false
+        lassoPoints.clear()
         moveOrigin = null
         overscrollPull = 0f
         suppressPageRendering = false
@@ -1044,7 +1053,8 @@ class NoteCanvasView @JvmOverloads constructor(
         clearLiveStroke()
         eraserCursor = null
         eraserCursorScreen = null
-        marqueeActive = false
+        lassoActive = false
+        lassoPoints.clear()
         moveOrigin = null
         endPanZoom()
         interaction = Interaction.NONE
@@ -1072,10 +1082,29 @@ class NoteCanvasView @JvmOverloads constructor(
         gestureBlockSingleFinger = blockSingleFinger
         panSlopReached = event.pointerCount > 1
         slopAccum = 0f
+        pinchBaselineValid = false
+        pinchBaselineSpan = 0f
+        pinchBaselineScale = scale
+        if (event.pointerCount >= 2) capturePinchBaseline(event)
         overscrollPull = 0f
         suppressPageRendering = false
         velocityTracker?.recycle()
         velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
+    }
+
+    private fun capturePinchBaseline(event: MotionEvent) {
+        if (event.pointerCount >= 2) {
+            val sp = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
+            if (sp > 0f) {
+                pinchBaselineValid = true
+                pinchBaselineSpan = sp
+                pinchBaselineScale = scale
+            } else {
+                pinchBaselineValid = false
+            }
+        } else {
+            pinchBaselineValid = false
+        }
     }
 
     private fun endPanZoom() {
@@ -1088,6 +1117,8 @@ class NoteCanvasView @JvmOverloads constructor(
         gestureBlockSingleFinger = false
         panSlopReached = false
         slopAccum = 0f
+        pinchBaselineValid = false
+        pinchBaselineSpan = 0f
     }
 
     private fun handlePanZoomMove(event: MotionEvent) {
@@ -1115,12 +1146,22 @@ class NoteCanvasView @JvmOverloads constructor(
         }
         if (count >= 2) {
             panSlopReached = true
+            if (!pinchBaselineValid && span > 0f) {
+                // Anchor pinch scaling to the span when both fingers first touched down, with
+                // a dead zone around it. Small span changes while two-finger scrolling must not
+                // trigger zoom.
+                pinchBaselineValid = true
+                pinchBaselineSpan = span
+                pinchBaselineScale = scale
+            }
             if (!suppressPageRendering) {
                 // Don't queue PDFium renders at every intermediate pinch scale; keep showing
                 // the cached bitmaps and render once the gesture settles.
                 suppressPageRendering = true
                 renderer.clearPending()
             }
+        } else {
+            pinchBaselineValid = false
         }
         val prevC = lastCentroid
         val prevSpan = lastSpan
@@ -1137,9 +1178,20 @@ class NoteCanvasView @JvmOverloads constructor(
                 }
                 panSlopReached = true
             }
-            if (count >= 2 && prevSpan > 0f && span > 0f) {
-                val factor = span / prevSpan
-                zoomAt(cx, cy, factor)
+            if (count >= 2 && span > 0f && pinchBaselineValid) {
+                val spanDelta = span - pinchBaselineSpan
+                val threshold = max(PINCH_MIN_SPAN_DELTA_DP * density, pinchBaselineSpan * PINCH_SPAN_DEADZONE_FRACTION)
+                if (abs(spanDelta) > threshold) {
+                    // Start zooming from the edge of the dead zone so it engages smoothly and
+                    // every event computes an absolute target scale (no compounding drift).
+                    val sign = if (spanDelta > 0f) 1f else -1f
+                    val effectiveDelta = spanDelta - sign * threshold
+                    val targetScale = pinchBaselineScale * (pinchBaselineSpan + effectiveDelta) / pinchBaselineSpan
+                    val factor = targetScale / scale
+                    zoomAt(cx, cy, factor)
+                } else if (abs(scale - pinchBaselineScale) > 0.0001f) {
+                    zoomAt(cx, cy, pinchBaselineScale / scale)
+                }
                 panBy(dx, dy, fromPinch = true)
             } else {
                 panBy(dx, dy, fromPinch = false)
@@ -1556,35 +1608,44 @@ class NoteCanvasView @JvmOverloads constructor(
                 return
             }
         }
-        marqueeStart = p
-        marqueeEnd = p
-        marqueeActive = true
+        lassoPoints.clear()
+        lassoPoints.add(p)
+        lassoActive = true
         interaction = Interaction.MARQUEE
         invalidate()
+    }
+
+    private fun addLassoPoint(p: Pt) {
+        val last = lassoPoints.lastOrNull()
+        if (last != null && hypot(p.x - last.x, p.y - last.y) < 2.5f / scale) return
+        lassoPoints.add(p)
     }
 
     private fun handleMarqueeMove(event: MotionEvent) {
         val idx = event.findPointerIndex(activePointerId)
         if (idx < 0) return
-        marqueeEnd = contentPoint(event.getX(idx), event.getY(idx))
+        for (h in 0 until event.historySize) {
+            addLassoPoint(contentPoint(event.getHistoricalX(idx, h), event.getHistoricalY(idx, h)))
+        }
+        addLassoPoint(contentPoint(event.getX(idx), event.getY(idx)))
         invalidate()
     }
 
     private fun finishMarquee() {
-        marqueeActive = false
-        val dist = hypot(marqueeEnd.x - marqueeStart.x, marqueeEnd.y - marqueeStart.y)
+        lassoActive = false
+        val poly = ArrayList(lassoPoints)
         val newSel = LinkedHashSet<String>()
-        if (dist * scale < 14f) {
-            hitAnnotationAt(marqueeStart, 10f / scale)?.let { newSel.add(it.sid) }
+        val length = Geometry.pathLength(poly)
+        if (poly.size < 3 || length * scale < 16f) {
+            poly.firstOrNull()?.let { start ->
+                hitAnnotationAt(start, 10f / scale)?.let { newSel.add(it.sid) }
+            }
         } else {
-            val r = RectF(
-                min(marqueeStart.x, marqueeEnd.x), min(marqueeStart.y, marqueeEnd.y),
-                max(marqueeStart.x, marqueeEnd.x), max(marqueeStart.y, marqueeEnd.y),
-            )
             for (ann in annotations) {
-                if (RectF.intersects(r, ann.bounds())) newSel.add(ann.sid)
+                if (Geometry.annotationInsidePolygon(ann, poly)) newSel.add(ann.sid)
             }
         }
+        lassoPoints.clear()
         selectedSids.clear()
         selectedSids.addAll(newSel)
         emitUi()
@@ -1790,6 +1851,8 @@ class NoteCanvasView @JvmOverloads constructor(
         private const val MAX_RENDER_WIDTH = 2048
         private const val MAX_PAGE_BITMAP_BYTES = 28L * 1024 * 1024
         private const val PREFETCH_RESERVE_BYTES = 4L * 1024 * 1024
+        private const val PINCH_MIN_SPAN_DELTA_DP = 16f
+        private const val PINCH_SPAN_DEADZONE_FRACTION = 0.09f
 
         private val saveExecutor = Executors.newSingleThreadExecutor { r ->
             Thread(r, "zumi-pdf-save").apply { isDaemon = true }

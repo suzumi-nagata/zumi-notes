@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -38,17 +39,21 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.ModeEdit
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -92,6 +97,7 @@ import androidx.documentfile.provider.DocumentFile
 import com.zumi.notes.EditorActivity
 import com.zumi.notes.model.PaperTemplate
 import com.zumi.notes.pdf.PdfStore
+import com.zumi.notes.vault.FolderOption
 import com.zumi.notes.vault.VaultEntry
 import com.zumi.notes.vault.VaultStore
 import kotlinx.coroutines.Dispatchers
@@ -122,6 +128,14 @@ fun LibraryScreen(
     var showNewFolder by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var menuOpen by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<VaultEntry?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var renameError by remember { mutableStateOf<String?>(null) }
+    var moveTarget by remember { mutableStateOf<VaultEntry?>(null) }
+    var moveOptions by remember { mutableStateOf<List<FolderOption>>(emptyList()) }
+    var moveLoading by remember { mutableStateOf(false) }
+    var moveError by remember { mutableStateOf<String?>(null) }
+    var deleteTarget by remember { mutableStateOf<VaultEntry?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -215,6 +229,86 @@ fun LibraryScreen(
         }
     }
 
+    val rootLabel = rootName
+
+    fun confirmDelete(target: VaultEntry) {
+        deleteTarget = null
+        scope.launch {
+            val error = withContext(Dispatchers.IO) {
+                runCatching { store.delete(target) }.getOrElse { it.message ?: "Could not delete file" }
+            }
+            if (error == null) {
+                reloadKey++
+                snackbar.showSnackbar("Deleted \"${target.name}\"")
+            } else {
+                snackbar.showSnackbar(error)
+            }
+        }
+    }
+
+    fun startRename(entry: VaultEntry) {
+        renameTarget = entry
+        renameText = if (entry.isFolder) entry.name else entry.name.replace(Regex("(?i)\\.pdf$"), "")
+        renameError = null
+    }
+
+    fun confirmRename() {
+        val target = renameTarget ?: return
+        val input = renameText
+        scope.launch {
+            val error = withContext(Dispatchers.IO) {
+                runCatching { store.rename(target, input, entries) }.getOrElse { it.message ?: "Could not rename" }
+            }
+            if (error == null) {
+                renameTarget = null
+                renameError = null
+                reloadKey++
+            } else {
+                renameError = error
+            }
+        }
+    }
+
+    fun startMove(entry: VaultEntry) {
+        moveTarget = entry
+        moveOptions = emptyList()
+        moveError = null
+        moveLoading = true
+        scope.launch {
+            val options = withContext(Dispatchers.IO) {
+                runCatching {
+                    val vaultRoot = store.root() ?: return@runCatching emptyList()
+                    val currentDir = stack.lastOrNull() ?: vaultRoot
+                    store.listFolderOptions(vaultRoot, rootLabel, currentDir)
+                }.getOrDefault(emptyList())
+            }
+            moveOptions = options
+            moveLoading = false
+        }
+    }
+
+    fun confirmMove(entry: VaultEntry, destination: DocumentFile) {
+        moveError = null
+        scope.launch {
+            val currentDir = stack.lastOrNull() ?: store.root()
+            if (currentDir == null) {
+                moveError = "Notes folder is not available"
+                return@launch
+            }
+            val error = withContext(Dispatchers.IO) {
+                runCatching { store.moveFile(entry, currentDir, destination) }.getOrElse { it.message ?: "Could not move file" }
+            }
+            if (error == null) {
+                moveTarget = null
+                moveError = null
+                reloadKey++
+                snackbar.showSnackbar("Moved \"${entry.name}\"")
+            } else {
+                moveError = error
+            }
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Paper)) {
         when {
             vaultUri == null -> OnboardingScreen(onChooseFolder = { picker.launch(null) })
@@ -237,6 +331,9 @@ fun LibraryScreen(
                 onNewFolder = { newFolderName = ""; showNewFolder = true; menuOpen = false },
                 onNewNote = { showTemplateSheet = true },
                 onOpenNote = onOpenNote,
+                onRenameEntry = { startRename(it) },
+                onMoveEntry = { startMove(it) },
+                onDeleteEntry = { deleteTarget = it },
             )
         }
         SnackbarHost(
@@ -279,6 +376,138 @@ fun LibraryScreen(
             },
         )
     }
+
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null; renameError = null },
+            containerColor = Card,
+            title = { Text(if (target.isFolder) "Rename folder" else "Rename note", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = renameText,
+                        onValueChange = { renameText = it; renameError = null },
+                        singleLine = true,
+                        label = { Text("Name") },
+                        isError = renameError != null,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { confirmRename() }),
+                    )
+                    renameError?.let { err ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (!target.isFolder && renameError == null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "“.pdf” is added automatically if you leave it off.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Muted,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmRename() }, enabled = renameText.isNotBlank()) { Text("Rename") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null; renameError = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    moveTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { moveTarget = null; moveError = null },
+            containerColor = Card,
+            title = { Text("Move note", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column {
+                    Text(
+                        "Move “${target.name}” to:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Muted,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    moveError?.let { err ->
+                        Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    when {
+                        moveLoading -> Box(Modifier.fillMaxWidth().height(110.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Vermilion, strokeWidth = 3.dp)
+                        }
+                        moveOptions.isEmpty() -> Text(
+                            "There are no other folders yet. Create one first with the New folder button, then try again.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Muted,
+                        )
+                        else -> LazyColumn(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items(moveOptions, key = { it.dir.uri.toString() }) { option ->
+                                Surface(
+                                    onClick = { confirmMove(target, option.dir) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Paper,
+                                    border = BorderStroke(1.dp, Line),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Folder,
+                                            contentDescription = null,
+                                            tint = Color(0xFF9A6A3A),
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            option.label,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = Ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { moveTarget = null; moveError = null }) { Text("Close") }
+            },
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            containerColor = Card,
+            title = { Text("Delete note?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    "“${target.name}” will be permanently deleted from your notes folder. This can't be undone.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Muted,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete(target) }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
+            },
+        )
+    }
 }
 
 @Composable
@@ -297,6 +526,9 @@ private fun VaultContent(
     onNewFolder: () -> Unit,
     onNewNote: () -> Unit,
     onOpenNote: (Uri, String) -> Unit,
+    onRenameEntry: (VaultEntry) -> Unit,
+    onMoveEntry: (VaultEntry) -> Unit,
+    onDeleteEntry: (VaultEntry) -> Unit,
 ) {
     Box(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(),
@@ -326,6 +558,9 @@ private fun VaultContent(
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                IconButton(onClick = onNewFolder) {
+                    Icon(Icons.Outlined.CreateNewFolder, contentDescription = "New folder", tint = Muted)
+                }
                 IconButton(onClick = onRefresh) {
                     Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = Muted)
                 }
@@ -374,7 +609,13 @@ private fun VaultContent(
                         SectionHeader("Folders", folders.size)
                     }
                     items(folders, key = { "f:" + it.file.uri.toString() }) { entry ->
-                        EntryRow(entry = entry, onClick = { onNavigateInto(entry.file) })
+                        EntryRow(
+                            entry = entry,
+                            onClick = { onNavigateInto(entry.file) },
+                            onRename = { onRenameEntry(entry) },
+                            onMove = null,
+                            onDelete = null,
+                        )
                     }
                 }
 
@@ -389,6 +630,9 @@ private fun VaultContent(
                                 val name = (entry.name).replace(Regex("(?i)\\.pdf$"), "")
                                 onOpenNote(entry.file.uri, name)
                             },
+                            onRename = { onRenameEntry(entry) },
+                            onMove = { onMoveEntry(entry) },
+                            onDelete = { onDeleteEntry(entry) },
                         )
                     }
                 }
@@ -483,8 +727,15 @@ private fun SectionHeader(title: String, count: Int) {
 }
 
 @Composable
-private fun EntryRow(entry: VaultEntry, onClick: () -> Unit) {
+private fun EntryRow(
+    entry: VaultEntry,
+    onClick: () -> Unit,
+    onRename: () -> Unit,
+    onMove: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
+) {
     val context = LocalContext.current
+    var rowMenuOpen by remember { mutableStateOf(false) }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(17.dp),
@@ -530,12 +781,52 @@ private fun EntryRow(entry: VaultEntry, onClick: () -> Unit) {
                 }
                 Text(meta, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1)
             }
-            Icon(
-                Icons.Outlined.ChevronRight,
-                contentDescription = null,
-                tint = Muted.copy(alpha = 0.55f),
-                modifier = Modifier.size(20.dp),
-            )
+            Box {
+                IconButton(onClick = { rowMenuOpen = true }) {
+                    Icon(
+                        Icons.Outlined.MoreVert,
+                        contentDescription = "Options for ${entry.name}",
+                        tint = Muted.copy(alpha = 0.75f),
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+                DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Rename") },
+                        leadingIcon = { Icon(Icons.Outlined.ModeEdit, contentDescription = null) },
+                        onClick = {
+                            rowMenuOpen = false
+                            onRename()
+                        },
+                    )
+                    if (onMove != null) {
+                        DropdownMenuItem(
+                            text = { Text("Move to…") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = null) },
+                            onClick = {
+                                rowMenuOpen = false
+                                onMove()
+                            },
+                        )
+                    }
+                    if (onDelete != null) {
+                        DropdownMenuItem(
+                            text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.Delete,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                rowMenuOpen = false
+                                onDelete()
+                            },
+                        )
+                    }
+                }
+            }
         }
     }
 }
