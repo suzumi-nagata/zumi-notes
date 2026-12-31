@@ -115,12 +115,15 @@ Libraries: Jetpack Compose + Material 3, AndroidX DocumentFile, `com.github.mhie
 
 ## Continuous integration
 
-GitHub Actions (`.github/workflows/android-ci.yml`) runs on every push to `main`, on pull requests, and on demand:
+GitHub Actions (`.github/workflows/android-ci.yml`) runs on every push to `main`, on pull requests, on version tags (`v*`) and on demand:
 
 - sets up JDK 17 and the Android SDK (platform 36 + build-tools 36.1.0);
 - builds the debug APK and the instrumentation test APK (`:app:assembleDebug :app:assembleDebugAndroidTest`);
 - runs `:app:lintDebug`;
-- uploads the debug APK as the `zumi-notes-debug-apk` workflow artifact.
+- uploads the debug APK as the `zumi-notes-debug-apk` workflow artifact (requires a GitHub login to download, and artifacts expire);
+- on version tags, additionally attaches `zumi-notes-<tag>-debug.apk` to a GitHub Release, giving a direct public download link such as `https://github.com/suzumi-nagata/zumi-notes/releases/download/v0.1.0/zumi-notes-v0.1.0-debug.apk`.
+
+To publish a build: bump `versionName` if needed, commit, then push a tag (`git tag v0.1.1 && git push origin v0.1.1`). CI builds the tagged commit and publishes or updates that release. Note that CI builds use the ephemeral debug keystore, so a newer CI build may need the previous one uninstalled before installing.
 
 The instrumentation tests are not run in CI yet (they need an Android emulator); they are run locally on the emulator with the commands below.
 
