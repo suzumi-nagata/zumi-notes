@@ -26,6 +26,7 @@ Version 0.2.0 — an early but working prototype. Built and exercised on an Andr
 - Notes and subfolders appear in the library. PDFs and folders added from a file manager or a sync tool show up after a refresh.
 - **Subfolder management:** create folders with the top-bar folder button or the ⋮ menu, rename notes and folders from each row’s ⋮ menu, move PDFs into any other folder in the vault (⋮ → **Move to…**), and delete notes (⋮ → **Delete**, with a confirmation dialog). Moving uses the document provider’s native move when available and falls back to copy + delete. Name collisions are rejected with an inline message.
 - **New note** creates an endless A4 PDF in the current folder with one of five paper templates: Blank, Lined, Dotted, Grid or Cornell Dots. Cornell Dots repeats a per-page Cornell layout (title band, left cue column, main notes area and bottom summary area) with a dot grid instead of ruled lines.
+- **Add PDF from device:** the top-bar page-add button (or ⋮ → **Add PDF from device**) opens the system file picker and copies the chosen PDF into the current folder so downloaded or external PDFs can be edited in place. Name collisions get a numeric suffix, and files without a `%PDF-` header are rejected.
 - Tapping any PDF opens it in the editor. PDFs not created by Zumi Notes open in fixed-page mode.
 
 ### Editor
@@ -198,6 +199,8 @@ adb shell am instrument -w -e class com.zumi.notes.StylusPalmTest \
 8. A parallel two-finger scroll with a small span change pans the page without zooming.
 9. A page revealed by scrolling is not saved while unused, is saved when drawn on, and is trimmed again when its only stroke is undone.
 10. Eraser size controls erase reach: a small eraser misses a nearby stroke that a large eraser removes.
+
+`VaultImportTest` covers importing an external PDF: it copies the bytes, renames a duplicate to `name (2).pdf`, and rejects a non-PDF file.
 
 The PDF round-trip was additionally checked manually during development with a generated two-page lecture PDF and pypdf/Poppler: split strokes remain exactly one `/Ink` object per page after reopen and re-save; highlights re-open as one stroke; text, links and existing Highlight/Underline/StrikeOut/Squiggly annotations survive a Zumi save.
 

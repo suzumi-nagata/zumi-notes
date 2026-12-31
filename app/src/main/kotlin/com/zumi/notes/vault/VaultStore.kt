@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
+import java.io.BufferedInputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -20,6 +22,12 @@ data class VaultEntry(
 data class FolderOption(
     val dir: DocumentFile,
     val label: String,
+)
+
+data class ImportResult(
+    val file: DocumentFile? = null,
+    val name: String? = null,
+    val error: String? = null,
 )
 
 class VaultStore(private val context: Context) {
@@ -112,6 +120,86 @@ class VaultStore(private val context: Context) {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Copies an external PDF (for example one picked from Downloads) into [dir]. Returns the new
+     * document, with a numeric suffix added when a file with the same name already exists.
+     */
+    fun importPdf(dir: DocumentFile, source: Uri): ImportResult {
+        val rawName = resolveDisplayName(source) ?: "Imported.pdf"
+        val cleaned = rawName.substringAfterLast('/').substringAfterLast('\\').trim().trimStart('.')
+        val baseName = when {
+            cleaned.isEmpty() -> "Imported.pdf"
+            cleaned.lowercase(Locale.US).endsWith(".pdf") -> cleaned
+            else -> "$cleaned.pdf"
+        }
+        val existing = try {
+            dir.listFiles().mapNotNull { it.name?.lowercase(Locale.US) }.toMutableSet()
+        } catch (_: Exception) {
+            mutableSetOf()
+        }
+        var name = baseName
+        if (existing.contains(name.lowercase(Locale.US))) {
+            val stem = name.dropLast(4)
+            var n = 2
+            while (existing.contains("$stem ($n).pdf".lowercase(Locale.US))) n++
+            name = "$stem ($n).pdf"
+        }
+
+        var dest: DocumentFile? = null
+        try {
+            val input = context.contentResolver.openInputStream(source)
+                ?: return ImportResult(error = "Could not read the selected file")
+            input.use { raw ->
+                val buffered = if (raw is BufferedInputStream) raw else BufferedInputStream(raw)
+                buffered.mark(1025)
+                val head = ByteArray(1024)
+                val read = buffered.read(head)
+                buffered.reset()
+                val header = if (read > 0) String(head, 0, read, Charsets.ISO_8859_1) else ""
+                if (!header.contains("%PDF-")) {
+                    return ImportResult(error = "That file isn't a PDF")
+                }
+                // Pass the name without its extension: some providers append ".pdf" from the
+                // MIME type automatically (and would otherwise create "name.pdf.pdf").
+                dest = dir.createFile("application/pdf", name.dropLast(4))
+                    ?: return ImportResult(error = "Could not create \"$name\" in this folder")
+                if (!dest!!.name.orEmpty().lowercase(Locale.US).endsWith(".pdf")) {
+                    runCatching { dest?.renameTo(name) }
+                }
+                val output = context.contentResolver.openOutputStream(dest!!.uri, "wt")
+                    ?: run {
+                        dest?.delete()
+                        return ImportResult(error = "Could not write to this folder")
+                    }
+                output.use { out -> buffered.copyTo(out, 64 * 1024) }
+            }
+            val created = dest ?: return ImportResult(error = "Could not import PDF")
+            return ImportResult(file = created, name = created.name ?: name)
+        } catch (e: Exception) {
+            runCatching { dest?.delete() }
+            return ImportResult(error = e.message ?: "Could not import PDF")
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        val viaDocument = try {
+            DocumentFile.fromSingleUri(context, uri)?.name
+        } catch (_: Exception) {
+            null
+        }
+        if (!viaDocument.isNullOrBlank()) return viaDocument
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) c.getString(idx)?.takeIf { it.isNotBlank() }?.let { return it }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return uri.lastPathSegment
     }
 
     /**

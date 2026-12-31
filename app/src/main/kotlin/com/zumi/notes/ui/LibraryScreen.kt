@@ -49,6 +49,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.ModeEdit
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -98,6 +99,7 @@ import com.zumi.notes.EditorActivity
 import com.zumi.notes.model.PaperTemplate
 import com.zumi.notes.pdf.PdfStore
 import com.zumi.notes.vault.FolderOption
+import com.zumi.notes.vault.ImportResult
 import com.zumi.notes.vault.VaultEntry
 import com.zumi.notes.vault.VaultStore
 import kotlinx.coroutines.Dispatchers
@@ -136,6 +138,31 @@ fun LibraryScreen(
     var moveLoading by remember { mutableStateOf(false) }
     var moveError by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<VaultEntry?>(null) }
+
+    fun importPdf(uri: Uri) {
+        scope.launch {
+            val dir = stack.lastOrNull() ?: store.root()
+            if (dir == null) {
+                snackbar.showSnackbar("Notes folder is not available")
+                return@launch
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { store.importPdf(dir, uri) }
+                    .getOrElse { ImportResult(error = it.message ?: "Could not import PDF") }
+            }
+            val file = result.file
+            if (file != null) {
+                reloadKey++
+                snackbar.showSnackbar("Added \"${result.name ?: file.name ?: "PDF"}\"")
+            } else {
+                snackbar.showSnackbar(result.error ?: "Could not import PDF")
+            }
+        }
+    }
+
+    val importPdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importPdf(uri)
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -330,6 +357,7 @@ fun LibraryScreen(
                 onChangeFolder = { picker.launch(null) },
                 onNewFolder = { newFolderName = ""; showNewFolder = true; menuOpen = false },
                 onNewNote = { showTemplateSheet = true },
+                onImportPdf = { menuOpen = false; importPdfPicker.launch(arrayOf("application/pdf")) },
                 onOpenNote = onOpenNote,
                 onRenameEntry = { startRename(it) },
                 onMoveEntry = { startMove(it) },
@@ -525,6 +553,7 @@ private fun VaultContent(
     onChangeFolder: () -> Unit,
     onNewFolder: () -> Unit,
     onNewNote: () -> Unit,
+    onImportPdf: () -> Unit,
     onOpenNote: (Uri, String) -> Unit,
     onRenameEntry: (VaultEntry) -> Unit,
     onMoveEntry: (VaultEntry) -> Unit,
@@ -561,6 +590,9 @@ private fun VaultContent(
                 IconButton(onClick = onNewFolder) {
                     Icon(Icons.Outlined.CreateNewFolder, contentDescription = "New folder", tint = Muted)
                 }
+                IconButton(onClick = onImportPdf) {
+                    Icon(Icons.Outlined.NoteAdd, contentDescription = "Add PDF from device", tint = Muted)
+                }
                 IconButton(onClick = onRefresh) {
                     Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = Muted)
                 }
@@ -573,6 +605,11 @@ private fun VaultContent(
                             text = { Text("New folder") },
                             leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, contentDescription = null) },
                             onClick = onNewFolder,
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add PDF from device") },
+                            leadingIcon = { Icon(Icons.Outlined.NoteAdd, contentDescription = null) },
+                            onClick = onImportPdf,
                         )
                         DropdownMenuItem(
                             text = { Text("Change notes folder") },
