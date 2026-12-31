@@ -362,6 +362,42 @@ class StylusPalmTest {
     }
 
     @Test
+    fun selectedStrokeColorAndWidthCanBeChangedAndUndone() {
+        val view = createView()
+        val s0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN, 150f, 200f, s0, s0),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 250f, 230f, s0, s0 + 16),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 350f, 260f, s0, s0 + 32),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_UP, 350f, 260f, s0, s0 + 48),
+        )
+        assertEquals(1, view.annotationCountForTest())
+        view.setTool(Tool.SELECT, 0x1F2430, 2.4f)
+        SystemClock.sleep(1500)
+        val t0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_DOWN, 80f, 130f, t0, t0),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 420f, 130f, t0, t0 + 10),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 420f, 330f, t0, t0 + 20),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 80f, 330f, t0, t0 + 30),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 80f, 140f, t0, t0 + 40),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_UP, 80f, 140f, t0, t0 + 50),
+        )
+        assertEquals(1, view.selectedCountForTest())
+        assertTrue(view.applySelectionColor(0xAA3355))
+        assertEquals(0xAA3355, view.annotationsForTest().single().color)
+        assertEquals(1, view.selectedCountForTest())
+        assertTrue(view.applySelectionWidth(3.6f, 15f, 2.8f))
+        assertEquals(3.6f, view.annotationsForTest().single().width, 0.001f)
+        assertEquals(1, view.selectedCountForTest())
+        view.undo()
+        assertEquals(2.4f, view.annotationsForTest().single().width, 0.001f)
+        assertEquals(0xAA3355, view.annotationsForTest().single().color)
+    }
+
+    @Test
     fun eraserSizeControlsEraseReach() {
         val view = createView()
         val s0 = SystemClock.uptimeMillis()

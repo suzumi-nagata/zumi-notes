@@ -100,6 +100,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.zumi.notes.editor.EditorUiState
 import com.zumi.notes.editor.NoteCanvasView
 import com.zumi.notes.editor.SaveStatus
+import com.zumi.notes.model.AnnotationType
 import com.zumi.notes.model.PaperTemplate
 import com.zumi.notes.model.Tool
 import com.zumi.notes.pdf.LoadedNote
@@ -428,6 +429,7 @@ private fun EditorScreen(
             )
         }
         if (highlighter) markerColorIndex = idx else penColorIndex = idx
+        if (selectedTool == Tool.SELECT && ui.hasSelection) canvas?.applySelectionColor(clean)
         colorPickerTarget = null
     }
 
@@ -494,6 +496,12 @@ private fun EditorScreen(
         onDispose { }
     }
 
+    val selectionActive = selectedTool == Tool.SELECT && ui.hasSelection
+    val selectionHighlighter = selectionActive &&
+        ui.selectionTypes.isNotEmpty() && ui.selectionTypes.all { it == AnnotationType.HIGHLIGHT }
+    val paletteIsHighlighter = if (selectionActive) selectionHighlighter else selectedTool == Tool.HIGHLIGHTER
+    val toolbarPalette = if (paletteIsHighlighter) markerColorList else penColorList
+
     Column(Modifier.fillMaxSize().background(Paper)) {
         EditorTopBar(
             name = name,
@@ -535,25 +543,42 @@ private fun EditorScreen(
                     .onSizeChanged { toolbarHeightPx = it.height },
                 selectedTool = selectedTool,
                 onSelectTool = { selectedTool = it },
-                selectedColor = activeColor and 0xFFFFFF,
-                paletteColors = if (selectedTool == Tool.HIGHLIGHTER) markerColorList else penColorList,
-                selectedColorIndex = if (selectedTool == Tool.HIGHLIGHTER) markerColorIndex else penColorIndex,
+                selectedColor = if (selectionActive) (ui.selectionColor ?: (activeColor and 0xFFFFFF)) else activeColor and 0xFFFFFF,
+                paletteColors = toolbarPalette,
+                selectedColorIndex = if (selectionActive) {
+                    ui.selectionColor?.let { toolbarPalette.indexOf(it) } ?: -1
+                } else {
+                    if (paletteIsHighlighter) markerColorIndex else penColorIndex
+                },
                 onSelectColor = { index ->
-                    if (selectedTool == Tool.HIGHLIGHTER) markerColorIndex = index else penColorIndex = index
+                    if (paletteIsHighlighter) markerColorIndex = index else penColorIndex = index
+                    if (selectionActive) {
+                        toolbarPalette.getOrNull(index)?.let { canvas?.applySelectionColor(it) }
+                    }
                 },
-                onAddCustomColor = { colorPickerTarget = selectedTool == Tool.HIGHLIGHTER },
+                onAddCustomColor = { colorPickerTarget = paletteIsHighlighter },
                 onRemoveCustomColor = { index ->
-                    pendingColorRemoval = ColorRemoval(selectedTool == Tool.HIGHLIGHTER, index)
+                    pendingColorRemoval = ColorRemoval(paletteIsHighlighter, index)
                 },
-                selectedSizeIndex = when (selectedTool) {
-                    Tool.HIGHLIGHTER -> markerSizeIndex
-                    Tool.ERASER -> eraserSizeIndex
+                markerStyle = paletteIsHighlighter,
+                selectedSizeIndex = when {
+                    selectionActive -> if (selectionHighlighter) markerSizeIndex else penSizeIndex
+                    selectedTool == Tool.HIGHLIGHTER -> markerSizeIndex
+                    selectedTool == Tool.ERASER -> eraserSizeIndex
                     else -> penSizeIndex
                 },
                 onSelectSize = { index ->
-                    when (selectedTool) {
-                        Tool.HIGHLIGHTER -> markerSizeIndex = index
-                        Tool.ERASER -> eraserSizeIndex = index
+                    when {
+                        selectionActive -> {
+                            if (selectionHighlighter) markerSizeIndex = index else penSizeIndex = index
+                            canvas?.applySelectionWidth(
+                                PEN_WIDTHS[penSizeIndex],
+                                MARKER_WIDTHS[markerSizeIndex],
+                                markupWidthFor(PEN_WIDTHS[penSizeIndex]),
+                            )
+                        }
+                        selectedTool == Tool.HIGHLIGHTER -> markerSizeIndex = index
+                        selectedTool == Tool.ERASER -> eraserSizeIndex = index
                         else -> penSizeIndex = index
                     }
                 },
@@ -757,6 +782,7 @@ private fun EditorToolbar(
     onSelectColor: (Int) -> Unit,
     onAddCustomColor: () -> Unit,
     onRemoveCustomColor: (Int) -> Unit,
+    markerStyle: Boolean,
     selectedSizeIndex: Int,
     onSelectSize: (Int) -> Unit,
     canUndo: Boolean,
@@ -766,17 +792,18 @@ private fun EditorToolbar(
     onRedo: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val showColors = selectedTool == Tool.PEN || selectedTool == Tool.HIGHLIGHTER ||
+    val selectionMode = selectedTool == Tool.SELECT && hasSelection
+    val showColors = selectionMode || selectedTool == Tool.PEN || selectedTool == Tool.HIGHLIGHTER ||
         selectedTool == Tool.UNDERLINE || selectedTool == Tool.STRIKEOUT || selectedTool == Tool.SQUIGGLY
     val isEraser = selectedTool == Tool.ERASER
-    val sizes = when (selectedTool) {
-        Tool.HIGHLIGHTER -> MARKER_WIDTHS
-        Tool.ERASER -> ERASER_RADII
+    val sizes = when {
+        markerStyle -> MARKER_WIDTHS
+        isEraser -> ERASER_RADII
         else -> PEN_WIDTHS
     }
-    val sizeRadii = when (selectedTool) {
-        Tool.HIGHLIGHTER -> listOf(3.5f, 5.5f, 7.5f)
-        Tool.ERASER -> listOf(4.5f, 7f, 10f)
+    val sizeRadii = when {
+        markerStyle -> listOf(3.5f, 5.5f, 7.5f)
+        isEraser -> listOf(4.5f, 7f, 10f)
         else -> listOf(2.2f, 3.4f, 4.8f)
     }
     val activeRgb = Color(0xFF000000.toInt() or selectedColor)
@@ -815,7 +842,7 @@ private fun EditorToolbar(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                val builtinCount = if (selectedTool == Tool.HIGHLIGHTER) HIGHLIGHT_COLORS.size else PEN_COLORS.size
+                                val builtinCount = if (markerStyle) HIGHLIGHT_COLORS.size else PEN_COLORS.size
                                 paletteColors.forEachIndexed { index, rgb ->
                                     ColorSwatch(
                                         rgb = rgb,

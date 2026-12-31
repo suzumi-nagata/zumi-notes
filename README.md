@@ -37,7 +37,7 @@ Version 0.2.0 — an early but working prototype. Built and exercised on an Andr
   - Pen, Underline, Strikeout and Squiggly share 8 colors and 3 line widths; Highlighter has 5 colors and 3 thicknesses.
   - **Custom colors:** the rainbow swatch at the end of the palette opens an HSV picker (saturation/value square, hue strip and hex field). Up to 8 recent custom colors are appended to the pen or highlighter palette and remembered between sessions. Remove one by long-pressing its swatch in the toolbar, or via the × on the **Saved custom colors** row inside the picker (tapping a saved swatch there loads it into the picker).
   - Eraser removes whole strokes/objects as you drag over them, with three sizes (small, medium, large).
-  - Select: draw a freehand **lasso** around items to select them; drag inside the selection to move it, Delete removes it. Selection groups segments that share a logical stroke id, even across a page seam.
+  - Select: draw a freehand **lasso** around items to select them; drag inside the selection to move it, tap a palette color or size to restyle the selection (pen widths, highlighter thicknesses and markup line widths are applied per annotation type), Delete removes it. Selection groups segments that share a logical stroke id, even across a page seam.
   - Undo / Redo (up to 60 steps) for strokes, erases, moves and deletes.
 - **S Pen first**: the stylus draws, fingers scroll/pinch-zoom. A second finger during a finger-drawn stroke switches to pinch/pan and discards the unfinished mark. Finger and palm touches are ignored completely while the stylus is down or hovering, even if “Draw with finger” is enabled (tested with split touch streams in `StylusPalmTest`).
 - **Two-finger mode** (hand button in the top bar, also in the ⋮ menu, persisted across notes): like Samsung Notes’ S Pen-only mode — a single finger never scrolls, zooms or selects the page; two fingers are needed to pan and zoom. The stylus keeps working normally, including Select. A snackbar confirms when it is switched on. It and “Draw with finger” are mutually exclusive.
@@ -173,7 +173,7 @@ GitHub Actions (`.github/workflows/android-ci.yml`) runs on every push to `main`
 
 Note that CI builds use the ephemeral debug keystore, so a newer CI build may need the previous one uninstalled before installing.
 
-The instrumentation tests are not run in CI yet (they need an Android emulator); they are run locally on the emulator with the commands below. There are 10 tests in `StylusPalmTest`.
+The instrumentation tests are not run in CI yet (they need an Android emulator); they are run locally on the emulator with the commands below. There are 11 tests in `StylusPalmTest`.
 
 ## Tests
 
@@ -199,6 +199,7 @@ adb shell am instrument -w -e class com.zumi.notes.StylusPalmTest \
 8. A parallel two-finger scroll with a small span change pans the page without zooming.
 9. A page revealed by scrolling is not saved while unused, is saved when drawn on, and is trimmed again when its only stroke is undone.
 10. Eraser size controls erase reach: a small eraser misses a nearby stroke that a large eraser removes.
+11. A selected stroke can be recolored and resized, and undo restores its previous width.
 
 `VaultImportTest` covers importing an external PDF: it copies the bytes, renames a duplicate to `name (2).pdf`, and rejects a non-PDF file.
 

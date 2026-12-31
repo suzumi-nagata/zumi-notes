@@ -50,6 +50,8 @@ data class EditorUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val hasSelection: Boolean = false,
+    val selectionTypes: Set<AnnotationType> = emptySet(),
+    val selectionColor: Int? = null,
     val saveStatus: SaveStatus = SaveStatus.SAVED,
     val error: String? = null,
     val pageIndex: Int = 0,
@@ -339,6 +341,40 @@ class NoteCanvasView @JvmOverloads constructor(
         markDirty()
         invalidate()
         emitUi()
+    }
+
+    /** Recolors every selected annotation, keeping a single undo step. */
+    fun applySelectionColor(color: Int): Boolean {
+        if (selectedSids.isEmpty()) return false
+        val rgb = color and 0xFFFFFF
+        if (annotations.none { it.sid in selectedSids && (it.color and 0xFFFFFF) != rgb }) return false
+        pushUndo(ArrayList(annotations))
+        annotations = annotations.map { ann ->
+            if (ann.sid in selectedSids) ann.copy(color = rgb) else ann
+        }.toMutableList()
+        markDirty()
+        invalidate()
+        emitUi()
+        return true
+    }
+
+    /** Updates the width/style size of every selected annotation by type. */
+    fun applySelectionWidth(penWidth: Float, markerWidth: Float, markupWidth: Float): Boolean {
+        if (selectedSids.isEmpty()) return false
+        fun widthFor(ann: NoteAnnotation): Float = when (ann.type) {
+            AnnotationType.PEN -> penWidth
+            AnnotationType.HIGHLIGHT -> markerWidth
+            AnnotationType.UNDERLINE, AnnotationType.STRIKEOUT, AnnotationType.SQUIGGLY -> markupWidth
+        }
+        if (annotations.none { it.sid in selectedSids && abs(it.width - widthFor(it)) > 0.001f }) return false
+        pushUndo(ArrayList(annotations))
+        annotations = annotations.map { ann ->
+            if (ann.sid in selectedSids) ann.copy(width = widthFor(ann)) else ann
+        }.toMutableList()
+        markDirty()
+        invalidate()
+        emitUi()
+        return true
     }
 
     fun fitWidth(resetScroll: Boolean = true) {
@@ -1883,11 +1919,16 @@ class NoteCanvasView @JvmOverloads constructor(
     private fun emitUi() {
         val page = currentPageIndex()
         lastReportedPage = page
+        val selected = if (selectedSids.isEmpty()) emptyList() else annotations.filter { it.sid in selectedSids }
+        val selectionTypes = selected.mapTo(LinkedHashSet()) { it.type }
+        val selectionColor = selected.map { it.color and 0xFFFFFF }.distinct().singleOrNull()
         onUiState?.invoke(
             EditorUiState(
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 hasSelection = selectedSids.isNotEmpty(),
+                selectionTypes = selectionTypes,
+                selectionColor = selectionColor,
                 saveStatus = saveStatus,
                 error = lastError,
                 pageIndex = page,
