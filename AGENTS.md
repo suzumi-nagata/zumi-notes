@@ -60,6 +60,12 @@ ci: publish release notes from release.json
 docs: document scoped commits and the release process
 ```
 
+## Git pushes
+
+- **Never `git push` unless the user explicitly asks to push.** Commit locally when asked to
+  commit, but do not push branches or tags automatically after each commit or at the end of a
+  task.
+
 ## Versioning, changelog and releases
 
 - **Publish only when explicitly asked.** Never create or push a `v*` tag, run the workflow

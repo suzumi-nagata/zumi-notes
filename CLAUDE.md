@@ -13,6 +13,12 @@ feature: let changes accumulate and become established on `main` and on the tabl
 for an explicit request before bumping the version, updating `release.json`/`CHANGELOG.md`,
 tagging or publishing.
 
+## Git push directive (strict)
+
+**Never `git push` (branches, tags or anything else) unless the user explicitly asks to push.**
+Making a local commit is fine, but do not push automatically after each commit or at the end
+of a task. Wait for the user to request a push.
+
 ## Commit messages
 
 This project uses **Scoped Commits** (https://scopedcommits.com/), not Conventional Commits.
