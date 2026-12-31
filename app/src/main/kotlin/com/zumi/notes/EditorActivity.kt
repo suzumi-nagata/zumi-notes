@@ -129,6 +129,7 @@ private val HIGHLIGHT_COLORS = listOf(
 )
 private val PEN_WIDTHS = listOf(1.6f, 2.4f, 3.6f)
 private val MARKER_WIDTHS = listOf(10f, 15f, 22f)
+private val ERASER_RADII = listOf(5f, 9f, 15f)
 
 private fun markupWidthFor(penWidth: Float): Float = when {
     penWidth < 2f -> 1.3f
@@ -356,6 +357,7 @@ private fun EditorScreen(
     var pendingColorRemoval by remember { mutableStateOf<ColorRemoval?>(null) }
     var penSizeIndex by remember { mutableIntStateOf(1) }
     var markerSizeIndex by remember { mutableIntStateOf(1) }
+    var eraserSizeIndex by remember { mutableIntStateOf(1) }
     var drawWithFinger by remember { mutableStateOf(initialFingerDraw) }
     var twoFingerOnly by remember { mutableStateOf(initialTwoFingerOnly && !initialFingerDraw) }
     var showBoundaries by remember { mutableStateOf(true) }
@@ -474,9 +476,10 @@ private fun EditorScreen(
 
     BackHandler(enabled = true) { exitWithSave() }
 
-    LaunchedEffect(selectedTool, activeColor, activeWidth, drawWithFinger, twoFingerOnly, showBoundaries, canvas) {
+    LaunchedEffect(selectedTool, activeColor, activeWidth, eraserSizeIndex, drawWithFinger, twoFingerOnly, showBoundaries, canvas) {
         val v = canvas ?: return@LaunchedEffect
         v.setTool(selectedTool, activeColor, activeWidth)
+        v.eraserRadius = ERASER_RADII[eraserSizeIndex]
         v.drawWithFinger = drawWithFinger
         v.twoFingerOnly = twoFingerOnly
         v.showBoundaries = showBoundaries
@@ -542,9 +545,17 @@ private fun EditorScreen(
                 onRemoveCustomColor = { index ->
                     pendingColorRemoval = ColorRemoval(selectedTool == Tool.HIGHLIGHTER, index)
                 },
-                selectedSizeIndex = if (selectedTool == Tool.HIGHLIGHTER) markerSizeIndex else penSizeIndex,
+                selectedSizeIndex = when (selectedTool) {
+                    Tool.HIGHLIGHTER -> markerSizeIndex
+                    Tool.ERASER -> eraserSizeIndex
+                    else -> penSizeIndex
+                },
                 onSelectSize = { index ->
-                    if (selectedTool == Tool.HIGHLIGHTER) markerSizeIndex = index else penSizeIndex = index
+                    when (selectedTool) {
+                        Tool.HIGHLIGHTER -> markerSizeIndex = index
+                        Tool.ERASER -> eraserSizeIndex = index
+                        else -> penSizeIndex = index
+                    }
                 },
                 canUndo = ui.canUndo,
                 canRedo = ui.canRedo,
@@ -757,7 +768,17 @@ private fun EditorToolbar(
 ) {
     val showColors = selectedTool == Tool.PEN || selectedTool == Tool.HIGHLIGHTER ||
         selectedTool == Tool.UNDERLINE || selectedTool == Tool.STRIKEOUT || selectedTool == Tool.SQUIGGLY
-    val sizes = if (selectedTool == Tool.HIGHLIGHTER) MARKER_WIDTHS else PEN_WIDTHS
+    val isEraser = selectedTool == Tool.ERASER
+    val sizes = when (selectedTool) {
+        Tool.HIGHLIGHTER -> MARKER_WIDTHS
+        Tool.ERASER -> ERASER_RADII
+        else -> PEN_WIDTHS
+    }
+    val sizeRadii = when (selectedTool) {
+        Tool.HIGHLIGHTER -> listOf(3.5f, 5.5f, 7.5f)
+        Tool.ERASER -> listOf(4.5f, 7f, 10f)
+        else -> listOf(2.2f, 3.4f, 4.8f)
+    }
     val activeRgb = Color(0xFF000000.toInt() or selectedColor)
     Surface(
         modifier = modifier,
@@ -769,7 +790,7 @@ private fun EditorToolbar(
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
             // Row 1 — colors and sizes (or a short hint for eraser/select)
             Box(Modifier.fillMaxWidth().height(38.dp), contentAlignment = Alignment.CenterStart) {
-                if (showColors) {
+                if (showColors || isEraser) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -780,35 +801,43 @@ private fun EditorToolbar(
                                 SizeButton(
                                     index = index,
                                     selected = index == selectedSizeIndex,
-                                    color = activeRgb,
-                                    big = selectedTool == Tool.HIGHLIGHTER,
+                                    color = if (isEraser) Color(0xFF84796B) else activeRgb,
+                                    radii = sizeRadii,
                                     onClick = { onSelectSize(index) },
                                 )
                             }
                         }
-                        Spacer(Modifier.width(4.dp))
-                        Box(Modifier.width(1.dp).height(22.dp).background(Line))
-                        Spacer(Modifier.width(8.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val builtinCount = if (selectedTool == Tool.HIGHLIGHTER) HIGHLIGHT_COLORS.size else PEN_COLORS.size
-                            paletteColors.forEachIndexed { index, rgb ->
-                                ColorSwatch(
-                                    rgb = rgb,
-                                    selected = index == selectedColorIndex,
-                                    onClick = { onSelectColor(index) },
-                                    onLongClick = if (index >= builtinCount) ({ onRemoveCustomColor(index) }) else null,
-                                )
+                        if (showColors) {
+                            Spacer(Modifier.width(4.dp))
+                            Box(Modifier.width(1.dp).height(22.dp).background(Line))
+                            Spacer(Modifier.width(8.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val builtinCount = if (selectedTool == Tool.HIGHLIGHTER) HIGHLIGHT_COLORS.size else PEN_COLORS.size
+                                paletteColors.forEachIndexed { index, rgb ->
+                                    ColorSwatch(
+                                        rgb = rgb,
+                                        selected = index == selectedColorIndex,
+                                        onClick = { onSelectColor(index) },
+                                        onLongClick = if (index >= builtinCount) ({ onRemoveCustomColor(index) }) else null,
+                                    )
+                                }
+                                CustomColorButton(onClick = onAddCustomColor)
                             }
-                            CustomColorButton(onClick = onAddCustomColor)
+                        } else {
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                "Drag over a stroke to erase it",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Muted,
+                            )
                         }
                     }
                 } else {
                     Text(
-                        if (selectedTool == Tool.ERASER) "Drag over a stroke to erase it"
-                        else "Draw around items to select · drag the selection to move it",
+                        "Draw around items to select · drag the selection to move it",
                         style = MaterialTheme.typography.bodySmall,
                         color = Muted,
                         modifier = Modifier.padding(start = 6.dp),
@@ -857,8 +886,7 @@ private fun EditorToolbar(
 }
 
 @Composable
-private fun SizeButton(index: Int, selected: Boolean, color: Color, big: Boolean, onClick: () -> Unit) {
-    val radii = if (big) listOf(3.5f, 5.5f, 7.5f) else listOf(2.2f, 3.4f, 4.8f)
+private fun SizeButton(index: Int, selected: Boolean, color: Color, radii: List<Float>, onClick: () -> Unit) {
     Box(
         Modifier.size(32.dp).clip(CircleShape)
             .background(if (selected) VermilionSoft else Color.Transparent)

@@ -362,6 +362,40 @@ class StylusPalmTest {
     }
 
     @Test
+    fun eraserSizeControlsEraseReach() {
+        val view = createView()
+        val s0 = SystemClock.uptimeMillis()
+        // Draw a horizontal stroke with the pen.
+        send(
+            view,
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN, 200f, 400f, s0, s0),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 350f, 400f, s0, s0 + 16),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 500f, 400f, s0, s0 + 32),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_UP, 500f, 400f, s0, s0 + 48),
+        )
+        assertEquals(1, view.annotationCountForTest())
+
+        view.setTool(Tool.ERASER, 0x1F2430, 1f)
+        view.eraserRadius = 2f
+        val t1 = s0 + 100
+        send(
+            view,
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN, 350f, 410f, t1, t1),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_UP, 350f, 410f, t1, t1 + 16),
+        )
+        assertEquals("small eraser should not reach the stroke", 1, view.annotationCountForTest())
+
+        view.eraserRadius = 15f
+        val t2 = t1 + 100
+        send(
+            view,
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN, 350f, 410f, t2, t2),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_UP, 350f, 410f, t2, t2 + 16),
+        )
+        assertEquals("large eraser should erase the stroke", 0, view.annotationCountForTest())
+    }
+
+    @Test
     fun fingerDrawsNormallyWhenStylusIsNotActive() {
         val view = createView()
         view.drawWithFinger = true

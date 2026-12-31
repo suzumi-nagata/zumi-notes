@@ -76,6 +76,12 @@ class NoteCanvasView @JvmOverloads constructor(
             field = value
             invalidate()
         }
+    /** Eraser reach in PDF points (independent of the active drawing tool width). */
+    var eraserRadius: Float = 9f
+        set(value) {
+            field = value.coerceAtLeast(2f)
+            invalidate()
+        }
 
     private val density = resources.displayMetrics.density
     private val renderer = PdfPageRenderer(context.applicationContext)
@@ -632,7 +638,7 @@ class NoteCanvasView @JvmOverloads constructor(
         // Eraser cursor.
         val er = eraserCursorScreen
         if (er != null) {
-            canvas.drawCircle(er.x, er.y, ERASER_RADIUS_PT * scale, eraserRingPaint)
+            canvas.drawCircle(er.x, er.y, eraserRadius * scale, eraserRingPaint)
         }
 
         // Stylus hover cursor.
@@ -1566,7 +1572,7 @@ class NoteCanvasView @JvmOverloads constructor(
         val last = eraserLast
         if (last != null) {
             val dist = hypot(p.x - last.x, p.y - last.y)
-            val steps = max(1, ceil(dist / (ERASER_RADIUS_PT * 0.5f)).toInt())
+            val steps = max(1, ceil(dist / (eraserRadius * 0.5f)).toInt())
             for (s in 1..steps) {
                 val t = s.toFloat() / steps
                 eraseAt(Pt(last.x + (p.x - last.x) * t, last.y + (p.y - last.y) * t))
@@ -1590,18 +1596,18 @@ class NoteCanvasView @JvmOverloads constructor(
                 changed = true
                 continue
             }
-            val tol = ERASER_RADIUS_PT + ann.width / 2f
+            val tol = eraserRadius + ann.width / 2f
             var hit = false
             if (ann.isMarkup) {
                 // Markup annotations are selected/erased by their bounding band around the line.
                 val b = ann.bounds()
                 val bl = b.left + ann.width / 2f
                 val br = b.right - ann.width / 2f
-                if (p.x >= bl - ERASER_RADIUS_PT && p.x <= br + ERASER_RADIUS_PT && p.y >= b.top && p.y <= b.bottom) {
+                if (p.x >= bl - eraserRadius && p.x <= br + eraserRadius && p.y >= b.top && p.y <= b.bottom) {
                     for (path in ann.paths) {
                         if (path.size >= 2) {
                             val d = Geometry.distanceToSegment(p, path.first(), path.last())
-                            if (d <= ERASER_RADIUS_PT + ann.quadHeight * 0.6f) {
+                            if (d <= eraserRadius + ann.quadHeight * 0.6f) {
                                 hit = true
                                 break
                             }
@@ -1899,7 +1905,6 @@ class NoteCanvasView @JvmOverloads constructor(
         private const val SAVE_DEBOUNCE_MS = 900L
         private const val PALM_GUARD_MS = 1400L
         private const val MIN_POINT_DISTANCE = 0.35f
-        private const val ERASER_RADIUS_PT = 9f
         private const val AUTO_EXTEND_MARGIN = 110f
         private const val MAX_RENDER_WIDTH = 2048
         private const val MAX_PAGE_BITMAP_BYTES = 28L * 1024 * 1024

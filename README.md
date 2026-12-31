@@ -35,7 +35,7 @@ Version 0.2.0 — an early but working prototype. Built and exercised on an Andr
 - **Tools** in one bottom toolbar: Pen, Highlighter, Underline, Strikeout, Squiggly (wavy underline), Eraser, Select.
   - Pen, Underline, Strikeout and Squiggly share 8 colors and 3 line widths; Highlighter has 5 colors and 3 thicknesses.
   - **Custom colors:** the rainbow swatch at the end of the palette opens an HSV picker (saturation/value square, hue strip and hex field). Up to 8 recent custom colors are appended to the pen or highlighter palette and remembered between sessions. Remove one by long-pressing its swatch in the toolbar, or via the × on the **Saved custom colors** row inside the picker (tapping a saved swatch there loads it into the picker).
-  - Eraser removes whole strokes/objects as you drag over them.
+  - Eraser removes whole strokes/objects as you drag over them, with three sizes (small, medium, large).
   - Select: draw a freehand **lasso** around items to select them; drag inside the selection to move it, Delete removes it. Selection groups segments that share a logical stroke id, even across a page seam.
   - Undo / Redo (up to 60 steps) for strokes, erases, moves and deletes.
 - **S Pen first**: the stylus draws, fingers scroll/pinch-zoom. A second finger during a finger-drawn stroke switches to pinch/pan and discards the unfinished mark. Finger and palm touches are ignored completely while the stylus is down or hovering, even if “Draw with finger” is enabled (tested with split touch streams in `StylusPalmTest`).
@@ -172,7 +172,7 @@ GitHub Actions (`.github/workflows/android-ci.yml`) runs on every push to `main`
 
 Note that CI builds use the ephemeral debug keystore, so a newer CI build may need the previous one uninstalled before installing.
 
-The instrumentation tests are not run in CI yet (they need an Android emulator); they are run locally on the emulator with the commands below. There are 9 tests in `StylusPalmTest`.
+The instrumentation tests are not run in CI yet (they need an Android emulator); they are run locally on the emulator with the commands below. There are 10 tests in `StylusPalmTest`.
 
 ## Tests
 
@@ -197,6 +197,7 @@ adb shell am instrument -w -e class com.zumi.notes.StylusPalmTest \
 7. A freehand lasso selects an enclosed stroke, an empty-area lasso clears the selection, and deleting removes it.
 8. A parallel two-finger scroll with a small span change pans the page without zooming.
 9. A page revealed by scrolling is not saved while unused, is saved when drawn on, and is trimmed again when its only stroke is undone.
+10. Eraser size controls erase reach: a small eraser misses a nearby stroke that a large eraser removes.
 
 The PDF round-trip was additionally checked manually during development with a generated two-page lecture PDF and pypdf/Poppler: split strokes remain exactly one `/Ink` object per page after reopen and re-save; highlights re-open as one stroke; text, links and existing Highlight/Underline/StrikeOut/Squiggly annotations survive a Zumi save.
 
