@@ -145,6 +145,7 @@ private const val EDITOR_PREFS = "zumi_editor"
 private const val PREF_CUSTOM_PEN = "custom_pen_colors"
 private const val PREF_CUSTOM_MARKER = "custom_marker_colors"
 private const val PREF_STRAIGHT_HIGHLIGHT = "straight_highlight"
+private const val PREF_SPEN_BUTTON_ERASE = "spen_button_erase"
 
 private fun rgbToHsv(rgb: Int): FloatArray {
     val hsv = FloatArray(3)
@@ -368,6 +369,12 @@ private fun EditorScreen(
                 .getBoolean(PREF_STRAIGHT_HIGHLIGHT, false)
         )
     }
+    var spenButtonErases by remember {
+        mutableStateOf(
+            context.getSharedPreferences(EDITOR_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(PREF_SPEN_BUTTON_ERASE, false)
+        )
+    }
     var showBoundaries by remember { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
     var toolbarHeightPx by remember { mutableIntStateOf(0) }
@@ -486,13 +493,14 @@ private fun EditorScreen(
     BackHandler(enabled = true) { exitWithSave() }
 
     LaunchedEffect(
-        selectedTool, activeColor, activeWidth, eraserSizeIndex, straightHighlight,
+        selectedTool, activeColor, activeWidth, eraserSizeIndex, straightHighlight, spenButtonErases,
         drawWithFinger, twoFingerOnly, showBoundaries, canvas,
     ) {
         val v = canvas ?: return@LaunchedEffect
         v.setTool(selectedTool, activeColor, activeWidth)
         v.eraserRadius = ERASER_RADII[eraserSizeIndex]
         v.straightHighlight = straightHighlight
+        v.stylusButtonErases = spenButtonErases
         v.drawWithFinger = drawWithFinger
         v.twoFingerOnly = twoFingerOnly
         v.showBoundaries = showBoundaries
@@ -520,12 +528,19 @@ private fun EditorScreen(
             showBoundaries = showBoundaries,
             drawWithFinger = drawWithFinger,
             twoFingerOnly = twoFingerOnly,
+            spenButtonErases = spenButtonErases,
             menuOpen = menuOpen,
             onMenuOpenChange = { menuOpen = it },
             onBack = { exitWithSave() },
             onToggleBoundaries = { showBoundaries = !showBoundaries; menuOpen = false },
             onToggleTwoFinger = { toggleTwoFingerMode() },
             onToggleFinger = { toggleFingerDraw() },
+            onToggleSpenButtonErase = {
+                spenButtonErases = !spenButtonErases
+                menuOpen = false
+                context.getSharedPreferences(EDITOR_PREFS, Context.MODE_PRIVATE)
+                    .edit().putBoolean(PREF_SPEN_BUTTON_ERASE, spenButtonErases).apply()
+            },
             onFitWidth = { canvas?.fitWidth(resetScroll = false); menuOpen = false },
             onRetrySave = { canvas?.saveNow() },
         )
@@ -672,12 +687,14 @@ private fun EditorTopBar(
     showBoundaries: Boolean,
     drawWithFinger: Boolean,
     twoFingerOnly: Boolean,
+    spenButtonErases: Boolean,
     menuOpen: Boolean,
     onMenuOpenChange: (Boolean) -> Unit,
     onBack: () -> Unit,
     onToggleBoundaries: () -> Unit,
     onToggleTwoFinger: () -> Unit,
     onToggleFinger: () -> Unit,
+    onToggleSpenButtonErase: () -> Unit,
     onFitWidth: () -> Unit,
     onRetrySave: () -> Unit,
 ) {
@@ -776,6 +793,13 @@ private fun EditorTopBar(
                             if (drawWithFinger) Icon(Icons.Outlined.Check, contentDescription = null, tint = Vermilion)
                         },
                         onClick = onToggleFinger,
+                    )
+                    DropdownMenuItem(
+                        text = { Text("S Pen button erases") },
+                        leadingIcon = {
+                            if (spenButtonErases) Icon(Icons.Outlined.Check, contentDescription = null, tint = Vermilion)
+                        },
+                        onClick = onToggleSpenButtonErase,
                     )
                     DropdownMenuItem(
                         text = { Text("Fit width") },

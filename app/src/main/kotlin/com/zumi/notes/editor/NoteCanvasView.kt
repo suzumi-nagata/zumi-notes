@@ -90,6 +90,12 @@ class NoteCanvasView @JvmOverloads constructor(
             field = value
             invalidate()
         }
+    /** When true, touching the screen with the stylus side button held erases instead of drawing. */
+    var stylusButtonErases: Boolean = false
+        set(value) {
+            field = value
+            invalidate()
+        }
 
     private val density = resources.displayMetrics.density
     private val renderer = PdfPageRenderer(context.applicationContext)
@@ -1009,7 +1015,9 @@ class NoteCanvasView @JvmOverloads constructor(
             }
             activePointerId = event.getPointerId(idx)
             activeFromFinger = false
-            val effective = if (toolType == MotionEvent.TOOL_TYPE_ERASER) Tool.ERASER else tool
+            val buttonErase = stylusButtonErases &&
+                (event.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0
+            val effective = if (toolType == MotionEvent.TOOL_TYPE_ERASER || buttonErase) Tool.ERASER else tool
             startPrimaryAction(contentPoint(event.getX(idx), event.getY(idx)), effective)
         } else {
             // A palm or finger touching while the pen is down or hovering is ignored completely.

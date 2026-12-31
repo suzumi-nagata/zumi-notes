@@ -64,6 +64,34 @@ class StylusPalmTest {
         return ev
     }
 
+    private fun stylusButtonEvent(
+        action: Int,
+        x: Float,
+        y: Float,
+        downTime: Long,
+        time: Long,
+        buttonState: Int,
+    ): MotionEvent {
+        val props = arrayOf(
+            MotionEvent.PointerProperties().apply {
+                id = 0
+                toolType = MotionEvent.TOOL_TYPE_STYLUS
+            }
+        )
+        val coords = arrayOf(
+            MotionEvent.PointerCoords().apply {
+                this.x = x
+                this.y = y
+                pressure = 1f
+                size = 1f
+            }
+        )
+        return MotionEvent.obtain(
+            downTime, time, action, 1, props, coords,
+            0, buttonState, 1f, 1f, 0, 0, InputDevice.SOURCE_STYLUS, 0,
+        )
+    }
+
     private fun multiEvent(
         action: Int,
         downTime: Long,
@@ -419,6 +447,41 @@ class StylusPalmTest {
         assertEquals("straight highlight should store only its two endpoints", 2, path.size)
         assertEquals(path[0].y, path[1].y, 0.01f)
         assertTrue("highlight should span the drag distance", path[1].x - path[0].x > 100f)
+    }
+
+    @Test
+    fun stylusButtonErasesWhenEnabledAndDoesNotDraw() {
+        val view = createView()
+        val s0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN, 200f, 400f, s0, s0),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 350f, 400f, s0, s0 + 16),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 500f, 400f, s0, s0 + 32),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_UP, 500f, 400f, s0, s0 + 48),
+        )
+        assertEquals(1, view.annotationCountForTest())
+
+        // With the setting off, a button-held stylus still draws instead of erasing.
+        view.stylusButtonErases = false
+        val t1 = s0 + 100
+        send(
+            view,
+            stylusButtonEvent(MotionEvent.ACTION_DOWN, 300f, 600f, t1, t1, MotionEvent.BUTTON_STYLUS_PRIMARY),
+            stylusButtonEvent(MotionEvent.ACTION_UP, 300f, 600f, t1, t1 + 16, MotionEvent.BUTTON_STYLUS_PRIMARY),
+        )
+        assertEquals(2, view.annotationCountForTest())
+
+        // When enabled, touching with the button held erases the stroke under it.
+        view.stylusButtonErases = true
+        val t2 = t1 + 100
+        send(
+            view,
+            stylusButtonEvent(MotionEvent.ACTION_DOWN, 350f, 400f, t2, t2, MotionEvent.BUTTON_STYLUS_PRIMARY),
+            stylusButtonEvent(MotionEvent.ACTION_MOVE, 400f, 400f, t2, t2 + 16, MotionEvent.BUTTON_STYLUS_PRIMARY),
+            stylusButtonEvent(MotionEvent.ACTION_UP, 400f, 400f, t2, t2 + 32, MotionEvent.BUTTON_STYLUS_PRIMARY),
+        )
+        assertEquals(1, view.annotationCountForTest())
     }
 
     @Test
