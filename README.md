@@ -1,0 +1,147 @@
+# Zumi Notes
+
+A small, local-first Android handwriting app for class notes and PDFs.
+
+Zumi Notes treats a folder as your vault: every note is an ordinary PDF living in that folder, and every pen stroke, highlight and underline is saved as a **standard PDF annotation inside the same file**. There is no export step, no proprietary container and no account. A folder synced with Syncthing (or any folder-sync tool) is synced with Zumi Notes.
+
+| Onboarding | Library | Endless paper |
+| --- | --- | --- |
+| ![Onboarding](docs/screenshots/onboarding.jpg) | ![Library](docs/screenshots/library.jpg) | ![Endless page break](docs/screenshots/endless-page-break.jpg) |
+
+| Stroke crossing a hidden page boundary | Lecture PDF with PC annotations |
+| --- | --- |
+| ![Stroke across pages](docs/screenshots/stroke-across-pages.jpg) | ![Lecture PDF](docs/screenshots/lecture-pdf.jpg) |
+
+## Status
+
+Version 0.1.0 — an early but working prototype. Built and exercised on an Android 13 tablet emulator (API 33, arm64/x86_64). It has **not yet been run on the physical Galaxy Tab S6 Lite with the S Pen**; see [Testing on the real tablet](#testing-on-the-real-tablet).
+
+## What works today
+
+### Vault (library)
+
+- Pick any folder with the system folder picker (Storage Access Framework). The grant is persisted; no storage permissions are requested.
+- Notes and subfolders appear in the library. Folders can be created in-app; PDFs and folders added from a file manager or a sync tool show up after a refresh.
+- **New note** creates an endless A4 PDF in the current folder with one of four paper templates: Blank, Lined, Dotted or Grid.
+- Tapping any PDF opens it in the editor. PDFs not created by Zumi Notes open in fixed-page mode.
+
+### Editor
+
+- **Endless vertical paper** for Zumi notes: starts at the top, grows downward, has no margins and no “add page” button. Dragging past the bottom edge of the last page materialises the next page. Writing near the bottom of the last page also prepares the next page so a stroke can continue across it.
+- **Page-break indicators** (on by default): a dashed seam and a `PAGE n` pill mark every hidden boundary between PDF pages. They are a UI overlay only — never saved into the PDF, never printed. The toggle lives in the top bar and the ⋮ menu.
+- **Tools** in one bottom toolbar: Pen, Highlighter, Underline, Strikeout, Squiggly (wavy underline), Eraser, Select.
+  - Pen, Underline, Strikeout and Squiggly share 8 colours and 3 line widths; Highlighter has 5 colours and 3 thicknesses.
+  - Eraser removes whole strokes/objects as you drag over them.
+  - Select: drag a box to select, drag inside the selection to move it, Delete removes it. Selection groups segments that share a logical stroke id, even across a page seam.
+  - Undo / Redo (up to 60 steps) for strokes, erases, moves and deletes.
+- **S Pen first**: the stylus draws, fingers scroll/pinch-zoom. A second finger during a finger-drawn stroke switches to pinch/pan and discards the unfinished mark. Finger and palm touches are ignored completely while the stylus is down or hovering, even if “Draw with finger” is enabled (tested with split touch streams in `StylusPalmTest`).
+- **Draw with finger** (⋮ menu, off by default) makes one-finger input draw with the current tool; two fingers still pan/zoom. Useful without the S Pen and for testing.
+- **Autosave** ~0.9 s after every change and on leaving the editor; the top bar shows `Saved` / `Saving…` / `Save failed — tap to retry`.
+- **Page PDFs** (existing lecture PDFs, slides, etc.): pages are shown as separate sheets; existing Highlight, Underline, StrikeOut, Squiggly and Ink annotations are parsed and rendered, and new marks are clamped to the page they start on.
+
+### How notes look in other PDF apps
+
+Zumi Notes writes only standard PDF annotation types into a normal PDF 1.4+ file:
+
+| Zumi tool | PDF annotation | Notes |
+| --- | --- | --- |
+| Pen | `/Ink` | Centerline in `/InkList`, round-capped appearance stream, `/BS /W` width. |
+| Highlighter | `/Highlight` | QuadPoints along the stroke, multiply-blended translucent appearance stream. |
+| Underline | `/Underline` | QuadPoints + appearance stream. |
+| Strikeout | `/StrikeOut` | QuadPoints + appearance stream. |
+| Squiggly | `/Squiggly` | QuadPoints + appearance stream. |
+
+Each annotation is an individual object with `/Rect`, `/C`, `/CA`, `/F 4` (print), `/T (Zumi Notes)`, `/NM`, `/M` and an `/AP /N` appearance stream. Foxit, Xodo, Acrobat and Poppler can select and move them; the sample PDFs in this repo's testing were verified with Poppler and pypdf (structure, rendering, move/delete, preservation of existing text, links and annotations).
+
+Small custom keys are ignored by other readers:
+
+- PDF catalog `/ZumiMode (endless)` and `/ZumiTemplate (blank|lined|dotted|grid)` — identifies endless Zumi notes and the paper style for newly appended pages.
+- Annotation `/ZumiSID (uuid)` — the logical stroke id shared by segments split across a hidden page boundary. The editor uses it for selection/erase/undo across the seam. If another app rewrites the PDF and drops the key, the note still opens; segments simply become independent objects.
+
+### Endless paper and page boundaries
+
+PDF has no infinite page. Zumi Notes keeps the **visible** surface continuous and stores it as a stack of ordinary A4 pages:
+
+- Background dots/lines are generated in PDF page content using global coordinates, so the pattern lines up across page seams.
+- A stroke that crosses a hidden seam is drawn as one continuous live stroke. On save it is clipped at the boundary into one ink annotation per page, both tagged with the same `/ZumiSID`. On a PC they appear as two adjacent ink objects on consecutive pages; inside Zumi Notes they select, move and erase as one.
+- If a large PDF is opened in another editor and re-saved without the custom keys, Zumi Notes opens it as a normal paged PDF (with visible page gaps) rather than losing data.
+
+## Known limitations and rough edges
+
+- **No pressure-sensitive stroke width.** Ink is constant-width, smoothed from S Pen input, which keeps strokes identical in Zumi Notes and other PDF readers and keeps them fully editable. Pressure is deliberately deferred.
+- **Whole-file save.** Each autosave re-opens the PDF with PDFBox, updates annotations and rewrites the file. It runs off the main thread, but a very large lecture PDF will take noticeably longer to save than a small note. Incremental appends are the next optimisation.
+- **Unsupported PDF annotations are preserved but not drawn.** Links, stamps, text notes, form fields and other annotation types stay in the file when Zumi Notes saves, but the editor only renders the five types above. Links are not clickable in the editor.
+- **Rotated PDF pages** (`/Rotate` 90/180/270) are not handled correctly for imported files; Zumi-created pages are unrotated A4.
+- **Encrypted / password-protected PDFs** cannot be opened yet (the editor shows an error).
+- **No text tool, shapes, images, page deletion/reordering, lasso freeform, or handwriting search.** Select is a rectangle marquee, not a lasso.
+- **No library thumbnails, rename or delete.** Use the file manager or add them later; folders can be created in-app.
+- **OneDrive is not integrated.** The app only knows local folders exposed through SAF. For the sister’s OneDrive workflow, use a folder-sync bridge on Android that keeps a local folder in sync with OneDrive (the app needs no cloud code), or add Microsoft Graph sync as a separate layer.
+- **Syncthing conflicts** are ordinary file conflicts; Zumi Notes does not merge edits made on two devices while offline.
+- **S Pen feel (latency, hover, palm rejection) needs real-device tuning.** Unbuffered stylus dispatch is requested on Android 12+, historical samples are consumed and Catmull-Rom smoothing is applied, but the tablet has a 60 Hz panel and no real S Pen hardware has been used yet.
+
+## Build and install
+
+Requirements: JDK 17+ (Gradle provisions a Java 17 toolchain through foojay if needed), Android SDK platform 36 and build-tools 36.1.0. This repository was set up with the SDK at `~/Android/Sdk` (see `local.properties`, which is gitignored).
+
+```bash
+./gradlew :app:assembleDebug
+# APK: app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+The debug APK includes `arm64-v8a` (the tablet) and `x86_64` (the emulator). For a smaller release build, restrict `abiFilters` in `app/build.gradle.kts` to `arm64-v8a`.
+
+### Architecture at a glance
+
+| Area | File(s) |
+| --- | --- |
+| Compose UI: onboarding, library, template sheet | `ui/LibraryScreen.kt`, `ui/Theme.kt`, `MainActivity.kt` |
+| Editor UI, toolbar, tool glyphs | `EditorActivity.kt` |
+| Canvas: gestures, rendering, autosave, undo | `editor/NoteCanvasView.kt` |
+| PDF annotations: read/write, appearance streams, page templates | `pdf/PdfStore.kt` |
+| PDF page rasterisation (PDFium, off main thread, byte-bounded LRU) | `pdf/PdfPageRenderer.kt` |
+| Vault / SAF helpers | `vault/VaultStore.kt` |
+| Geometry and annotation model | `model/Model.kt` |
+
+Libraries: Jetpack Compose + Material 3, AndroidX DocumentFile, `com.github.mhiew:pdfium-android` (PDFium rendering, annotations disabled in the base bitmap because Zumi draws its own overlay), `com.tom-roush:pdfbox-android` (PDF parsing/writing).
+
+## Tests
+
+On a connected emulator/device:
+
+```bash
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w -e class com.zumi.notes.StylusPalmTest \
+  com.zumi.notes.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+`StylusPalmTest` covers:
+
+1. Stylus strokes draw when finger drawing is disabled.
+2. A finger/palm stream touching, dragging and lifting while the stylus is down is ignored even when finger drawing is enabled.
+3. Finger strokes draw normally when no stylus is active and finger drawing is enabled.
+
+The PDF round-trip was additionally checked manually during development with a generated two-page lecture PDF and pypdf/Poppler: split strokes remain exactly one `/Ink` object per page after reopen and re-save; highlights re-open as one stroke; text, links and existing Highlight/Underline/StrikeOut/Squiggly annotations survive a Zumi save.
+
+## Testing on the real tablet
+
+Things worth checking first on the Tab S6 Lite:
+
+- Pick a real synced folder (for example a Syncthing folder under `Documents` or shared storage) and create a note; confirm `.pdf` files appear on the PC and open in Foxit/Xodo with selectable/movable annotations.
+- S Pen writing: latency, stroke smoothing, hover cursor, palm resting on the screen, accidental edge touches, and whether the S Pen eraser button (if any) does anything unexpected.
+- Scroll to the bottom of page 1, drag past the end, confirm page 2 is added and the `PAGE 2` indicator sits where the PDF page breaks.
+- Write across a page break, save, copy the PDF to the PC and confirm the stroke is split into two ink objects on the two pages.
+- Open an existing lecture PDF, annotate it, save, and check text/links/annotations in Foxit.
+- Toggle **Draw with finger** in the ⋮ menu to check touch-only use and two-finger pan/zoom.
+
+## Roadmap ideas
+
+- Incremental PDF saving / atomic replace, plus compaction of repeated saves.
+- Optional pressure-varying ink via appearance streams (with the documented cross-editor caveat).
+- Text selection and text markup on existing PDF text (Foxit-style underline/squiggly on selected text).
+- Lasso selection, shapes and typed text boxes.
+- Real PDF thumbnails, rename/delete in the library, recent notes.
+- Rotation-safe annotation mapping for imported PDFs.
+- Optional OneDrive (Microsoft Graph) sync provider.
