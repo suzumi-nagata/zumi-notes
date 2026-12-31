@@ -228,4 +228,4 @@ Things worth checking first on the Tab S6 Lite:
 - Shapes and typed text boxes.
 - Real PDF thumbnails, folder deletion/moving, recent notes.
 - Rotation-safe annotation mapping for imported PDFs.
-- Optional OneDrive (Microsoft Graph) sync provider.
+- Native OneDrive vault via Microsoft Graph: MSAL sign-in, AppFolder or user-selected OneDrive folder, local cache for offline editing, upload/conflict handling and folder operations (the OneDrive Android app itself does not expose a synced folder to SAF).
