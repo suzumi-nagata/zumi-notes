@@ -11,6 +11,26 @@ This file is generated from [`release.json`](release.json). Edit `release.json` 
 
 - Added the Cornell Dots paper template for new endless notes: each A4 page has a Cornell layout with a title band, left cue column, main notes area and bottom summary area, with a dot grid instead of ruled lines throughout. The layout repeats on every page and works with page-break indicators, selection, undo and PDF export.
 - The new note template picker now lists five templates: Blank, Lined, Dotted, Grid and Cornell Dots.
+- Import existing PDFs from the device into the current notes folder with Add PDF from device in the library top bar and overflow menu. Duplicate filenames are renamed automatically, and files without a %PDF- header are rejected.
+- Small, medium and large eraser sizes are selectable from the toolbar size buttons; the chosen reach applies to both the Eraser tool and S Pen button erasing.
+- Straight highlight mode: a persisted Straight chip next to the highlighter palette makes the highlighter draw straight two-point highlights with a live preview, still saved as standard PDF Highlight annotations.
+- Restyle the current selection: while a lasso selection is active, the toolbar shows palette colors and size buttons, and tapping them applies the chosen color or per-type width to the selected elements as a single undo step.
+- Scale and rotate selected elements: drag a corner handle to scale proportionally, drag an edge midpoint handle to scale on one axis, and drag the top dot handle to rotate. The selection box and handles rotate with the contents so the rotation handle stays under the pointer; transforms work for every annotation type, stay within the note bounds and are a single undo step.
+- S Pen button erasing: the persisted S Pen button erases option in the editor menu (on by default) makes touching the screen with the S Pen side button held temporarily switch to the eraser with the selected eraser size.
+
+### Changed
+
+- Endless notes now treat pages revealed by scrolling as provisional: they are not saved unless they contain annotations, so unused trailing empty pages are trimmed from the PDF on save while keeping at least one page and preserving pages with unsupported external annotations.
+- Replaced the launcher icon with new Chalky Mouse artwork, including adaptive foreground and monochrome themed layers.
+- CI debug APK artifacts now expire after 3 days and are no longer uploaded on release runs, since the APK is attached to the GitHub Release.
+
+### Fixed
+
+- S Pen side-button erasing now works on older Samsung firmware (One UI 5 / Android 13) that reports side-button contacts as private motion actions 211-214: those events are rewritten to standard stylus-button touches while preserving batched samples.
+
+### Documentation
+
+- Documented the explicit-request rules for publishing releases and pushing commits, expanded the native OneDrive roadmap item, and noted how to disable Samsung Air Command when using S Pen button erasing.
 
 ## [0.1.0] - 2026-12-31
 

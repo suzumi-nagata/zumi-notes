@@ -10,8 +10,13 @@ Building a local APK, installing it on the tablet, pushing code to `main`, or le
 
 Features should be planned, implemented and tested before publishing. There is no release per
 feature: let changes accumulate and become established on `main` and on the tablet, and wait
-for an explicit request before bumping the version, updating `release.json`/`CHANGELOG.md`,
-tagging or publishing.
+for an explicit request before bumping the version, tagging or publishing.
+
+**Always keep the changelog current while working.** Whenever you implement a feature, fix a
+bug or make any notable change, add or revise a curated bullet in the `sections` of the top
+(current version under development) release entry in `release.json`, then regenerate
+`CHANGELOG.md` with `python3 scripts/release.py changelog` and commit it with the change.
+This is not permission to bump the version or publish.
 
 ## Git push directive (strict)
 

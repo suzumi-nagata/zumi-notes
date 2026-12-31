@@ -72,11 +72,19 @@ docs: document scoped commits and the release process
   with `publish_release` enabled, or create/edit a GitHub Release unless the user explicitly
   asked to publish a release. Local APK builds, tablet installs, pushes to `main` and CI runs
   are not permission to publish.
+- **Always update the changelog while working on a change.** Whenever you implement a
+  feature, fix a bug or make any notable change, add or revise a curated bullet in the
+  `sections` of the top (current version under development) release entry in `release.json`,
+  then run `python3 scripts/release.py changelog`. Include `release.json` and `CHANGELOG.md`
+  in the same commit as the change (for example with scope `release`, or a comma-separated
+  scope such as `editor,release`). Write bullets for users in plain language; never derive
+  them mechanically from the commit message. This keeps the changelog current between
+  releases and is **not** permission to bump the version or publish.
 - **Do not release per feature.** Plan, implement and test features first; let unreleased
   changes accumulate on `main` and on the tablet until the user asks to cut a release.
-  Bumping `version`/`versionCode`, adding a `release.json` entry and regenerating
-  `CHANGELOG.md` is part of preparing an explicitly requested release, not an automatic
-  follow-up to each feature.
+  Bumping `version`/`versionCode`, starting a new version entry, tagging and publishing are
+  part of preparing an explicitly requested release, not an automatic follow-up to each
+  feature.
 - `release.json` is the **single source of truth** for the app `version`, `versionCode` and the
   curated changelog. `app/build.gradle.kts` reads the version from it; never hard-code the
   version in Gradle, workflows or scripts.
@@ -87,9 +95,10 @@ docs: document scoped commits and the release process
   changelogs from commit logs).
 - To prepare a release (only after the user explicitly asks to publish one):
   1. Update `version` and `versionCode` at the top of `release.json`.
-  2. Add a new release object at the top of `releases` with `version`, `date` and `sections`
-     (`Added`, `Changed`, `Fixed`, `Removed`, `Security`, `Documentation`) containing curated
-     bullet points.
+  2. Make sure the top release object matches the new `version` and has a `date` and curated
+     `sections` (`Added`, `Changed`, `Fixed`, `Removed`, `Security`, `Documentation`) with
+     all accumulated bullet points; add a new release object at the top of `releases` when
+     starting a new version.
   3. Run `python3 scripts/release.py changelog` and commit `release.json` + `CHANGELOG.md`
      (for example `release: prepare v0.2.0`).
   4. Publish by pushing a matching tag (`git tag v0.2.0 && git push origin v0.2.0`) or by
