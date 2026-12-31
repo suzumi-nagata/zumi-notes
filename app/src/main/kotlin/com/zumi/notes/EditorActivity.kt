@@ -925,7 +925,7 @@ private fun EditorToolbar(
                     }
                 } else {
                     Text(
-                        "Draw around items to select · drag the selection to move it",
+                        "Draw around items to select · drag to move · corners scale · top dot rotates",
                         style = MaterialTheme.typography.bodySmall,
                         color = Muted,
                         modifier = Modifier.padding(start = 6.dp),

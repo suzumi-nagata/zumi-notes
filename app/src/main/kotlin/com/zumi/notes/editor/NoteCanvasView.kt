@@ -37,7 +37,9 @@ import com.zumi.notes.pdf.PdfPageRenderer
 import com.zumi.notes.pdf.PdfStore
 import com.zumi.notes.pdf.SaveRequest
 import java.util.concurrent.Executors
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
@@ -64,7 +66,7 @@ class NoteCanvasView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
 
-    private enum class Interaction { NONE, DRAW, MARKUP, ERASE, MARQUEE, MOVE_SELECTION, PAN_ZOOM }
+    private enum class Interaction { NONE, DRAW, MARKUP, ERASE, MARQUEE, MOVE_SELECTION, SCALE_SELECTION, ROTATE_SELECTION, PAN_ZOOM }
     private enum class DrawKind { PEN, HIGHLIGHT, STRAIGHT_HIGHLIGHT, MARKUP }
 
     var onUiState: ((EditorUiState) -> Unit)? = null
@@ -169,6 +171,14 @@ class NoteCanvasView @JvmOverloads constructor(
     private var moveStart = Pt(0f, 0f)
     private var moveOriginBounds: RectF? = null
     private var moveApplied = false
+    private var transformOrigin: List<NoteAnnotation>? = null
+    private var transformBounds: RectF? = null
+    private var transformStart = Pt(0f, 0f)
+    private var transformAnchor = Pt(0f, 0f)
+    private var transformPivot = Pt(0f, 0f)
+    private var transformStartDist = 1f
+    private var transformStartAngle = 0f
+    private var transformApplied = false
     private val lassoPoints = ArrayList<Pt>()
     private var lassoActive = false
     private var lastCentroid: Pt? = null
@@ -228,6 +238,25 @@ class NoteCanvasView @JvmOverloads constructor(
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
         pathEffect = DashPathEffect(floatArrayOf(9f, 7f), 0f)
+    }
+    private val handleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.FILL
+    }
+    private val handleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFC1592F.toInt()
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val handleStemPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xB3C1592F.toInt()
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val handleArcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFC1592F.toInt()
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
     }
     private val boundaryPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF9A9082.toInt()
@@ -426,6 +455,7 @@ class NoteCanvasView @JvmOverloads constructor(
     fun scaleForTest(): Float = scale
     fun selectedCountForTest(): Int = selectedSids.size
     fun pageCountForTest(): Int = metrics.pages.size
+    fun selectionBoundsForTest(): RectF? = selectionBounds()
 
     private fun isClean(): Boolean =
         saveStatus == SaveStatus.SAVED && !saveInFlight && changeCounter == savedCounter
@@ -651,17 +681,17 @@ class NoteCanvasView @JvmOverloads constructor(
         // Live stroke preview.
         drawLivePreview(canvas)
 
-        // Selection overlay.
+        // Selection overlay and transform handles.
         if (selectedSids.isNotEmpty()) {
             val b = selectionBounds()
             if (b != null) {
-                val pad = 5f
-                val r = RectF(b.left - pad, b.top - pad, b.right + pad, b.bottom + pad)
+                val r = selectionRect(b)
                 val radius = 6f
                 canvas.drawRoundRect(r, radius, radius, selectionFillPaint)
                 selectionStrokePaint.strokeWidth = 1.5f / scale
                 selectionStrokePaint.pathEffect = DashPathEffect(floatArrayOf(7f / scale, 5f / scale), 0f)
                 canvas.drawRoundRect(r, radius, radius, selectionStrokePaint)
+                drawSelectionHandles(canvas, r)
             }
         }
 
@@ -1072,6 +1102,8 @@ class NoteCanvasView @JvmOverloads constructor(
             Interaction.ERASE -> handleEraseMove(event)
             Interaction.MARQUEE -> handleMarqueeMove(event)
             Interaction.MOVE_SELECTION -> handleMoveSelection(event)
+            Interaction.SCALE_SELECTION -> handleScaleMove(event)
+            Interaction.ROTATE_SELECTION -> handleRotateMove(event)
             Interaction.NONE -> Unit
         }
     }
@@ -1094,6 +1126,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 Interaction.ERASE -> finishErase()
                 Interaction.MARQUEE -> finishMarquee()
                 Interaction.MOVE_SELECTION -> finishMoveSelection()
+                Interaction.SCALE_SELECTION, Interaction.ROTATE_SELECTION -> finishTransformSelection()
                 else -> Unit
             }
             val wasStylus = stylusDown
@@ -1125,6 +1158,7 @@ class NoteCanvasView @JvmOverloads constructor(
             Interaction.ERASE -> finishErase()
             Interaction.MARQUEE -> finishMarquee()
             Interaction.MOVE_SELECTION -> finishMoveSelection()
+            Interaction.SCALE_SELECTION, Interaction.ROTATE_SELECTION -> finishTransformSelection()
             else -> Unit
         }
         if (stylusDown) {
@@ -1160,6 +1194,7 @@ class NoteCanvasView @JvmOverloads constructor(
         lassoActive = false
         lassoPoints.clear()
         moveOrigin = null
+        clearTransformState()
         overscrollPull = 0f
         suppressPageRendering = false
         invalidate()
@@ -1172,6 +1207,7 @@ class NoteCanvasView @JvmOverloads constructor(
         lassoActive = false
         lassoPoints.clear()
         moveOrigin = null
+        clearTransformState()
         endPanZoom()
         interaction = Interaction.NONE
         activePointerId = MotionEvent.INVALID_POINTER_ID
@@ -1742,6 +1778,36 @@ class NoteCanvasView @JvmOverloads constructor(
     private fun beginSelect(p: Pt) {
         val selBounds = selectionBounds()
         if (selectedSids.isNotEmpty() && selBounds != null) {
+            val rect = selectionRect(selBounds)
+            val hitRadius = 22f * density / scale
+            val rectCorners = selectionCorners(rect)
+            val boundsCorners = selectionCorners(selBounds)
+            for (i in rectCorners.indices) {
+                if (hypot(p.x - rectCorners[i].x, p.y - rectCorners[i].y) <= hitRadius) {
+                    val anchor = boundsCorners[(i + 2) % 4]
+                    transformOrigin = ArrayList(annotations)
+                    transformBounds = RectF(selBounds)
+                    transformStart = p
+                    transformAnchor = anchor
+                    transformStartDist = hypot(p.x - anchor.x, p.y - anchor.y).coerceAtLeast(1f)
+                    transformApplied = false
+                    interaction = Interaction.SCALE_SELECTION
+                    invalidate()
+                    return
+                }
+            }
+            val rot = rotateHandlePoint(rect)
+            if (hypot(p.x - rot.x, p.y - rot.y) <= hitRadius) {
+                transformOrigin = ArrayList(annotations)
+                transformBounds = RectF(selBounds)
+                transformStart = p
+                transformPivot = Pt(selBounds.centerX(), selBounds.centerY())
+                transformStartAngle = atan2(p.y - transformPivot.y, p.x - transformPivot.x)
+                transformApplied = false
+                interaction = Interaction.ROTATE_SELECTION
+                invalidate()
+                return
+            }
             val pad = 10f / scale
             if (p.x >= selBounds.left - pad && p.x <= selBounds.right + pad && p.y >= selBounds.top - pad && p.y <= selBounds.bottom + pad) {
                 moveOrigin = ArrayList(annotations)
@@ -1850,6 +1916,146 @@ class NoteCanvasView @JvmOverloads constructor(
         moveOriginBounds = null
         moveApplied = false
         invalidate()
+    }
+
+    private fun handleScaleMove(event: MotionEvent) {
+        val idx = event.findPointerIndex(activePointerId)
+        if (idx < 0) return
+        val origin = transformOrigin ?: return
+        val b = transformBounds ?: return
+        val p = contentPoint(event.getX(idx), event.getY(idx))
+        val dist = hypot(p.x - transformAnchor.x, p.y - transformAnchor.y)
+        val rawFactor = dist / transformStartDist
+        val maxFactor = maxScaleFactor(b, transformAnchor)
+        val factor = rawFactor.coerceIn(0.1f, maxFactor.coerceAtLeast(0.1f))
+        val diagPx = hypot(b.width(), b.height()) * scale
+        if (!transformApplied && abs(factor - 1f) * diagPx < 2f) return
+        if (!transformApplied) {
+            transformApplied = true
+            pushUndo(origin)
+        }
+        val ax = transformAnchor.x
+        val ay = transformAnchor.y
+        annotations = origin.map { ann ->
+            if (ann.sid in selectedSids) ann.scaled(factor, ax, ay) else ann
+        }.toMutableList()
+        invalidate()
+    }
+
+    private fun handleRotateMove(event: MotionEvent) {
+        val idx = event.findPointerIndex(activePointerId)
+        if (idx < 0) return
+        val origin = transformOrigin ?: return
+        val p = contentPoint(event.getX(idx), event.getY(idx))
+        var delta = atan2(p.y - transformPivot.y, p.x - transformPivot.x) - transformStartAngle
+        while (delta > PI.toFloat()) delta -= (2 * PI).toFloat()
+        while (delta < -PI.toFloat()) delta += (2 * PI).toFloat()
+        if (!transformApplied && abs(delta) < 0.005f && hypot(p.x - transformStart.x, p.y - transformStart.y) * scale < 3f) return
+        if (!transformApplied) {
+            transformApplied = true
+            pushUndo(origin)
+        }
+        val rotated = origin.map { ann ->
+            if (ann.sid in selectedSids) ann.rotated(delta, transformPivot.x, transformPivot.y) else ann
+        }
+        var dx = 0f
+        var dy = 0f
+        val sb = boundsOfSelected(rotated)
+        if (sb != null) {
+            if (sb.left < 0f) dx = -sb.left
+            if (sb.right + dx > metrics.contentWidth) dx = metrics.contentWidth - sb.right
+            if (sb.top < 0f) dy = -sb.top
+            if (sb.bottom + dy > metrics.contentHeight) dy = metrics.contentHeight - sb.bottom
+        }
+        annotations = if (dx != 0f || dy != 0f) {
+            rotated.map { ann -> if (ann.sid in selectedSids) ann.translated(dx, dy) else ann }.toMutableList()
+        } else {
+            rotated.toMutableList()
+        }
+        invalidate()
+    }
+
+    private fun finishTransformSelection() {
+        if (transformApplied) {
+            markDirty()
+            emitUi()
+        }
+        clearTransformState()
+        invalidate()
+    }
+
+    private fun clearTransformState() {
+        transformOrigin = null
+        transformBounds = null
+        transformStart = Pt(0f, 0f)
+        transformAnchor = Pt(0f, 0f)
+        transformPivot = Pt(0f, 0f)
+        transformStartDist = 1f
+        transformStartAngle = 0f
+        transformApplied = false
+    }
+
+    private fun maxScaleFactor(b: RectF, anchor: Pt): Float {
+        val cw = metrics.contentWidth
+        val ch = metrics.contentHeight
+        var limit = 10f
+        fun axis(minP: Float, maxP: Float, a: Float, minV: Float, maxV: Float) {
+            if (abs(maxP - a) > 1e-4f) {
+                val f = if (maxP > a) (maxV - a) / (maxP - a) else (minV - a) / (maxP - a)
+                if (f > 0f) limit = min(limit, f)
+            }
+            if (abs(minP - a) > 1e-4f) {
+                val f = if (minP > a) (maxV - a) / (minP - a) else (minV - a) / (minP - a)
+                if (f > 0f) limit = min(limit, f)
+            }
+        }
+        axis(b.left, b.right, anchor.x, 0f, cw)
+        axis(b.top, b.bottom, anchor.y, 0f, ch)
+        return limit
+    }
+
+    private fun boundsOfSelected(list: List<NoteAnnotation>): RectF? {
+        var result: RectF? = null
+        for (ann in list) {
+            if (ann.sid !in selectedSids) continue
+            val b = ann.bounds()
+            if (result == null) result = RectF(b) else result.union(b)
+        }
+        return result
+    }
+
+    private fun selectionRect(b: RectF): RectF = RectF(b.left - 5f, b.top - 5f, b.right + 5f, b.bottom + 5f)
+
+    private fun selectionCorners(rect: RectF): List<Pt> = listOf(
+        Pt(rect.left, rect.top),
+        Pt(rect.right, rect.top),
+        Pt(rect.right, rect.bottom),
+        Pt(rect.left, rect.bottom),
+    )
+
+    private fun rotateHandlePoint(rect: RectF): Pt =
+        Pt(rect.centerX(), rect.top - 28f * density / scale)
+
+    private fun drawSelectionHandles(canvas: Canvas, rect: RectF) {
+        val radius = 5.5f * density / scale
+        val strokeW = 1.6f * density / scale
+        handleStrokePaint.strokeWidth = strokeW
+        handleStemPaint.strokeWidth = strokeW
+        handleArcPaint.strokeWidth = 1.5f * density / scale
+        val rot = rotateHandlePoint(rect)
+        canvas.drawLine(rect.centerX(), rect.top, rot.x, rot.y, handleStemPaint)
+        for (c in selectionCorners(rect)) {
+            canvas.drawCircle(c.x, c.y, radius, handleFillPaint)
+            canvas.drawCircle(c.x, c.y, radius, handleStrokePaint)
+        }
+        val rr = radius * 1.2f
+        canvas.drawCircle(rot.x, rot.y, rr, handleFillPaint)
+        canvas.drawCircle(rot.x, rot.y, rr, handleStrokePaint)
+        val ar = radius * 0.55f
+        canvas.drawArc(
+            RectF(rot.x - ar, rot.y - ar, rot.x + ar, rot.y + ar),
+            -40f, 250f, false, handleArcPaint,
+        )
     }
 
     private fun selectionBounds(): RectF? {

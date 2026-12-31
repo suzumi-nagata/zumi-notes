@@ -10,6 +10,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zumi.notes.editor.NoteCanvasView
 import com.zumi.notes.model.AnnotationType
 import com.zumi.notes.model.PaperTemplate
+import com.zumi.notes.model.Pt
 import com.zumi.notes.model.Tool
 import com.zumi.notes.pdf.PdfStore
 import org.junit.Assert.assertEquals
@@ -447,6 +448,73 @@ class StylusPalmTest {
         assertEquals("straight highlight should store only its two endpoints", 2, path.size)
         assertEquals(path[0].y, path[1].y, 0.01f)
         assertTrue("highlight should span the drag distance", path[1].x - path[0].x > 100f)
+    }
+
+    @Test
+    fun selectionHandlesScaleAndRotateSelectedStroke() {
+        val view = createView()
+        val s0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN, 150f, 300f, s0, s0),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 250f, 300f, s0, s0 + 16),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 350f, 300f, s0, s0 + 32),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_UP, 350f, 300f, s0, s0 + 48),
+        )
+        view.setTool(Tool.SELECT, 0x1F2430, 2.4f)
+        SystemClock.sleep(1500)
+        val t0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_DOWN, 100f, 250f, t0, t0),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 420f, 250f, t0, t0 + 10),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 420f, 350f, t0, t0 + 20),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 100f, 350f, t0, t0 + 30),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, 100f, 260f, t0, t0 + 40),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_UP, 100f, 260f, t0, t0 + 50),
+        )
+        assertEquals(1, view.selectedCountForTest())
+        val b0 = view.selectionBoundsForTest()!!
+        val scale = view.scaleForTest()
+        val scrollY = view.scrollYForTest()
+        val density = view.resources.displayMetrics.density
+        fun toScreen(p: Pt) = Pt(p.x * scale, p.y * scale + scrollY)
+        fun rectOf(b: android.graphics.RectF) = android.graphics.RectF(b.left - 5f, b.top - 5f, b.right + 5f, b.bottom + 5f)
+
+        // Drag the bottom-right corner outward to scale up around the top-left anchor.
+        val r0 = rectOf(b0)
+        val br = toScreen(Pt(r0.right, r0.bottom))
+        val t1 = t0 + 100
+        send(
+            view,
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_DOWN, br.x, br.y, t1, t1),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, br.x + 120f, br.y + 120f, t1, t1 + 16),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_UP, br.x + 120f, br.y + 120f, t1, t1 + 32),
+        )
+        val b1 = view.selectionBoundsForTest()!!
+        assertTrue("scaling should widen the selection: ${b0.width()} -> ${b1.width()}", b1.width() > b0.width() * 1.15f)
+
+        view.undo()
+        val restored = view.selectionBoundsForTest()!!
+        assertEquals(b0.width(), restored.width(), 0.05f)
+
+        // Drag the top rotate handle to the right of the center (~90 degrees).
+        val r1 = rectOf(restored)
+        val rotContent = Pt(r1.centerX(), r1.top - 28f * density / scale)
+        val rotScreen = toScreen(rotContent)
+        val rightScreen = toScreen(Pt(r1.right, r1.centerY()))
+        val t2 = t1 + 200
+        send(
+            view,
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_DOWN, rotScreen.x, rotScreen.y, t2, t2),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_MOVE, rightScreen.x, rightScreen.y, t2, t2 + 16),
+            event(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.ACTION_UP, rightScreen.x, rightScreen.y, t2, t2 + 32),
+        )
+        val b2 = view.selectionBoundsForTest()!!
+        assertTrue(
+            "rotating a horizontal stroke by ~90° should make it taller than wide: ${b2.width()}x${b2.height()}",
+            b2.height() > b2.width() * 4f,
+        )
     }
 
     @Test

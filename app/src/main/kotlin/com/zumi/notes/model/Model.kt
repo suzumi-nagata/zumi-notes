@@ -7,6 +7,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /** A point in global note space (PDF points, origin at top-left of the whole note). */
 data class Pt(val x: Float, val y: Float)
@@ -131,6 +132,34 @@ data class NoteAnnotation(
     fun translated(dx: Float, dy: Float): NoteAnnotation {
         if (dx == 0f && dy == 0f) return this
         return copy(paths = paths.map { path -> path.map { Pt(it.x + dx, it.y + dy) } })
+    }
+
+    /** Scales geometry and stroke/markup thickness around ([px], [py]) by [factor]. */
+    fun scaled(factor: Float, px: Float, py: Float): NoteAnnotation {
+        if (abs(factor - 1f) < 1e-6f) return this
+        return copy(
+            width = max(0.4f, width * factor),
+            quadHeight = quadHeight * factor,
+            paths = paths.map { path ->
+                path.map { Pt(px + (it.x - px) * factor, py + (it.y - py) * factor) }
+            },
+        )
+    }
+
+    /** Rotates geometry around ([cx], [cy]) by [angleRad] radians. */
+    fun rotated(angleRad: Float, cx: Float, cy: Float): NoteAnnotation {
+        if (abs(angleRad) < 1e-6f) return this
+        val c = cos(angleRad)
+        val s = sin(angleRad)
+        return copy(
+            paths = paths.map { path ->
+                path.map { p ->
+                    val dx = p.x - cx
+                    val dy = p.y - cy
+                    Pt(cx + dx * c - dy * s, cy + dx * s + dy * c)
+                }
+            },
+        )
     }
 }
 
