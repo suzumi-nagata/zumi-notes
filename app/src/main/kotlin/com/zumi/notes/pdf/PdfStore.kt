@@ -21,6 +21,8 @@ import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationMarkup
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotationTextMarkup
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary
 import com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.TextPosition
 import com.zumi.notes.model.AnnotationType
 import com.zumi.notes.model.Geometry
 import com.zumi.notes.model.NoteAnnotation
@@ -29,8 +31,11 @@ import com.zumi.notes.model.NoteMode
 import com.zumi.notes.model.PageInfo
 import com.zumi.notes.model.CornellLayout
 import com.zumi.notes.model.PaperTemplate
+import com.zumi.notes.model.PdfTextChar
+import com.zumi.notes.model.PdfTextLine
 import com.zumi.notes.model.Pt
 import java.io.ByteArrayOutputStream
+import java.io.StringWriter
 import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
@@ -44,6 +49,7 @@ data class LoadedNote(
     val template: PaperTemplate,
     val metrics: NoteMetrics,
     val annotations: List<NoteAnnotation>,
+    val textLines: List<PdfTextLine> = emptyList(),
 )
 
 data class SaveRequest(
@@ -162,7 +168,104 @@ object PdfStore {
         }
         val metrics = metricsForPages(mode, sizes)
         val annotations = parseAnnotations(doc, metrics)
-        return LoadedNote(mode, template, metrics, annotations)
+        val textLines = extractText(doc, metrics)
+        return LoadedNote(mode, template, metrics, annotations, textLines)
+    }
+
+    /**
+     * Extracts character boxes for selectable text in the editor. Coordinates are converted to
+     * global note space (top-left origin). Pages with /Rotate are skipped because their text
+     * positions are not mapped by the current annotation model.
+     */
+    private fun extractText(doc: PDDocument, metrics: NoteMetrics): List<PdfTextLine> {
+        return try {
+            val collected = ArrayList<PdfTextLine>()
+            val currentChars = ArrayList<PdfTextChar>()
+            var curPage = -1
+            var curBaseline = 0f
+            var curHeight = 0f
+            var curTop = Float.MAX_VALUE
+            var curBottom = -Float.MAX_VALUE
+            var pageRotated = false
+            var pageIdx = 0
+
+            fun flushLine() {
+                if (currentChars.isEmpty()) return
+                collected.add(
+                    PdfTextLine(
+                        pageIndex = curPage,
+                        baseline = curBaseline,
+                        height = curHeight,
+                        top = curTop,
+                        bottom = curBottom,
+                        chars = ArrayList(currentChars),
+                    )
+                )
+                currentChars.clear()
+            }
+
+            val stripper = object : PDFTextStripper() {
+                override fun startPage(page: PDPage) {
+                    flushLine()
+                    pageIdx = currentPageNo - 1
+                    pageRotated = page.rotation != 0
+                    super.startPage(page)
+                }
+
+                override fun endPage(page: PDPage) {
+                    flushLine()
+                    super.endPage(page)
+                }
+
+                override fun writeString(text: String, textPositions: List<TextPosition>) {
+                    if (pageRotated) return
+                    val pageInfo = metrics.pages.getOrNull(pageIdx) ?: return
+                    for (tp in textPositions) {
+                        val unicode = tp.unicode
+                        if (unicode.isNullOrBlank()) continue
+                        if (kotlin.math.abs(tp.dir) > 0.01f) continue
+                        val h = tp.heightDir
+                        val w = tp.widthDirAdj
+                        if (h <= 0.5f || w <= 0.1f) continue
+                        val baselineLocal = tp.yDirAdj
+                        val left = pageInfo.left + tp.xDirAdj
+                        val top = pageInfo.top + baselineLocal - h * 0.85f
+                        val right = left + w
+                        val bottom = pageInfo.top + baselineLocal + h * 0.15f
+                        val baseline = pageInfo.top + baselineLocal
+                        val sameLine = currentChars.isNotEmpty() &&
+                            curPage == pageIdx &&
+                            kotlin.math.abs(baseline - curBaseline) <= max(curHeight, h) * 0.55f
+                        if (!sameLine) {
+                            flushLine()
+                            curPage = pageIdx
+                            curBaseline = baseline
+                            curHeight = h
+                            curTop = top
+                            curBottom = bottom
+                        } else {
+                            curHeight = max(curHeight, h)
+                            curTop = min(curTop, top)
+                            curBottom = max(curBottom, bottom)
+                        }
+                        currentChars.add(PdfTextChar(unicode, left, top, right, bottom))
+                    }
+                }
+
+                override fun writeString(text: String) {
+                    // Word-level callback above carries the glyph positions we need.
+                }
+            }
+            stripper.sortByPosition = true
+            stripper.startPage = 1
+            stripper.endPage = doc.numberOfPages
+            stripper.writeText(doc, StringWriter())
+            flushLine()
+            collected
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not extract PDF text layer", e)
+            emptyList()
+        }
     }
 
     private fun parseAnnotations(doc: PDDocument, metrics: NoteMetrics): List<NoteAnnotation> {

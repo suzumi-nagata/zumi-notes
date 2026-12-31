@@ -20,6 +20,7 @@ enum class Tool(val label: String) {
     SQUIGGLY("Squiggly"),
     ERASER("Eraser"),
     SELECT("Select"),
+    TEXT("Text"),
 }
 
 enum class AnnotationType {
@@ -79,6 +80,25 @@ data class NoteMetrics(
     fun pageAt(y: Float): Int =
         pages.indexOfFirst { y >= it.top && y <= it.bottom }.let { if (it < 0) pages.lastIndex.coerceAtLeast(0) else it }
 }
+
+/** One character/glyph box extracted from a PDF page, in global note coordinates. */
+data class PdfTextChar(
+    val text: String,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+)
+
+/** A horizontal run of extracted PDF text on one page, in reading order. */
+data class PdfTextLine(
+    val pageIndex: Int,
+    val baseline: Float,
+    val height: Float,
+    val top: Float,
+    val bottom: Float,
+    val chars: List<PdfTextChar>,
+)
 
 /**
  * One editable object on the note canvas.

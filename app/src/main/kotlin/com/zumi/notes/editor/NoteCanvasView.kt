@@ -30,6 +30,8 @@ import com.zumi.notes.model.NoteMode
 import com.zumi.notes.model.PageInfo
 import com.zumi.notes.model.CornellLayout
 import com.zumi.notes.model.PaperTemplate
+import com.zumi.notes.model.PdfTextChar
+import com.zumi.notes.model.PdfTextLine
 import com.zumi.notes.model.Pt
 import com.zumi.notes.model.Tool
 import com.zumi.notes.pdf.LoadedNote
@@ -54,6 +56,7 @@ data class EditorUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val hasSelection: Boolean = false,
+    val hasTextSelection: Boolean = false,
     val selectionTypes: Set<AnnotationType> = emptySet(),
     val selectionColor: Int? = null,
     val saveStatus: SaveStatus = SaveStatus.SAVED,
@@ -68,7 +71,7 @@ class NoteCanvasView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
 
-    private enum class Interaction { NONE, DRAW, MARKUP, ERASE, MARQUEE, MOVE_SELECTION, SCALE_SELECTION, ROTATE_SELECTION, PAN_ZOOM }
+    private enum class Interaction { NONE, DRAW, MARKUP, ERASE, MARQUEE, MOVE_SELECTION, SCALE_SELECTION, ROTATE_SELECTION, TEXT_SELECT, PAN_ZOOM }
     private enum class DrawKind { PEN, HIGHLIGHT, STRAIGHT_HIGHLIGHT, MARKUP }
     private enum class TransformHandle { CORNER_TL, CORNER_TR, CORNER_BR, CORNER_BL, EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, EDGE_BOTTOM, ROTATE }
     private data class SelectionFrame(
@@ -78,6 +81,8 @@ class NoteCanvasView @JvmOverloads constructor(
         val halfH: Float,
         val rotation: Float,
     )
+    private data class TextCharRef(val lineIndex: Int, val ch: PdfTextChar)
+    private class TextLineSpan(val lineIndex: Int, var left: Float, var right: Float)
 
     var onUiState: ((EditorUiState) -> Unit)? = null
     var drawWithFinger: Boolean = false
@@ -125,6 +130,11 @@ class NoteCanvasView @JvmOverloads constructor(
     private val redoStack = ArrayDeque<List<NoteAnnotation>>()
     private val selectedSids = LinkedHashSet<String>()
     private var selectionFrame: SelectionFrame? = null
+    private var textLines: List<PdfTextLine> = emptyList()
+    private var textChars: List<TextCharRef> = emptyList()
+    private var textSelectAnchor = -1
+    private var textSelectCursor = -1
+    private var textSelecting = false
 
     // ---------------------------------------------------------------- viewport
     private var scale: Float = 1f
@@ -245,6 +255,10 @@ class NoteCanvasView @JvmOverloads constructor(
         color = 0x1AC1592F
         style = Paint.Style.FILL
     }
+    private val textSelectionFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x5574C0FC
+        style = Paint.Style.FILL
+    }
     private val selectionStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFC1592F.toInt()
         style = Paint.Style.STROKE
@@ -328,6 +342,15 @@ class NoteCanvasView @JvmOverloads constructor(
         this.metrics = loaded.metrics
         this.annotations = ArrayList(loaded.annotations)
         this.nextId = (loaded.annotations.maxOfOrNull { it.id } ?: 0L) + 1L
+        this.textLines = loaded.textLines
+        val chars = ArrayList<TextCharRef>()
+        loaded.textLines.forEachIndexed { li, line ->
+            line.chars.forEach { ch -> chars.add(TextCharRef(li, ch)) }
+        }
+        this.textChars = chars
+        textSelectAnchor = -1
+        textSelectCursor = -1
+        textSelecting = false
         undoStack.clear()
         redoStack.clear()
         selectedSids.clear()
@@ -360,6 +383,7 @@ class NoteCanvasView @JvmOverloads constructor(
             cancelInteraction()
         }
         if (tool != Tool.SELECT) clearSelection()
+        if (tool != Tool.TEXT) clearTextSelection()
         invalidate()
         emitUi()
     }
@@ -475,6 +499,103 @@ class NoteCanvasView @JvmOverloads constructor(
     fun pageCountForTest(): Int = metrics.pages.size
     fun selectionBoundsForTest(): RectF? = selectionBounds()
     fun selectionFrameRotationForTest(): Float = ensureSelectionFrame()?.rotation ?: 0f
+    fun textSelectionCountForTest(): Int = textSelectionRange()?.let { it.last - it.first + 1 } ?: 0
+
+    private fun textSelectionRange(): IntRange? {
+        val a = textSelectAnchor
+        val b = textSelectCursor
+        if (a < 0 || b < 0 || textChars.isEmpty()) return null
+        val lo = minOf(a, b).coerceIn(0, textChars.lastIndex)
+        val hi = maxOf(a, b).coerceIn(0, textChars.lastIndex)
+        return lo..hi
+    }
+
+    fun clearTextSelection() {
+        if (textSelectAnchor >= 0 || textSelectCursor >= 0) {
+            textSelectAnchor = -1
+            textSelectCursor = -1
+            textSelecting = false
+            emitUi()
+            invalidate()
+        }
+    }
+
+    /** Applies a standard text markup annotation to the currently selected PDF text. */
+    fun applyTextMarkup(type: AnnotationType, color: Int, width: Float): Boolean {
+        val range = textSelectionRange() ?: return false
+        if (type != AnnotationType.HIGHLIGHT && type != AnnotationType.UNDERLINE &&
+            type != AnnotationType.STRIKEOUT && type != AnnotationType.SQUIGGLY
+        ) {
+            return false
+        }
+        val spans = LinkedHashMap<Int, TextLineSpan>()
+        for (i in range) {
+            val ref = textChars.getOrNull(i) ?: continue
+            val ch = ref.ch
+            val span = spans.getOrPut(ref.lineIndex) { TextLineSpan(ref.lineIndex, ch.left, ch.right) }
+            if (ch.left < span.left) span.left = ch.left
+            if (ch.right > span.right) span.right = ch.right
+        }
+        if (spans.isEmpty()) return false
+        pushUndo(ArrayList(annotations))
+        val rgb = color and 0xFFFFFF
+        val lineWidth = width.coerceAtLeast(0.5f)
+        for (span in spans.values) {
+            val line = textLines.getOrNull(span.lineIndex) ?: continue
+            val h = line.height.coerceAtLeast(2f)
+            val baseline = line.baseline
+            val y: Float
+            val annWidth: Float
+            val opacity: Float
+            val quadHeight: Float
+            when (type) {
+                AnnotationType.HIGHLIGHT -> {
+                    y = baseline - h * 0.35f
+                    annWidth = h
+                    opacity = Geometry.HIGHLIGHT_OPACITY
+                    quadHeight = 0f
+                }
+                AnnotationType.UNDERLINE -> {
+                    y = baseline + h * 0.10f
+                    annWidth = lineWidth
+                    opacity = 1f
+                    quadHeight = h * 0.90f
+                }
+                AnnotationType.STRIKEOUT -> {
+                    y = baseline - h * 0.30f
+                    annWidth = lineWidth
+                    opacity = 1f
+                    quadHeight = h * 0.85f
+                }
+                else -> {
+                    y = baseline + h * 0.12f
+                    annWidth = lineWidth
+                    opacity = 1f
+                    quadHeight = h * 0.85f
+                }
+            }
+            val path = listOf(Pt(span.left, y), Pt(span.right, y))
+            annotations.add(
+                NoteAnnotation(
+                    id = nextId++,
+                    sid = Geometry.newSid(),
+                    type = type,
+                    color = rgb,
+                    opacity = opacity,
+                    width = annWidth,
+                    paths = listOf(path),
+                    quadHeight = quadHeight,
+                )
+            )
+        }
+        textSelectAnchor = -1
+        textSelectCursor = -1
+        textSelecting = false
+        markDirty()
+        emitUi()
+        invalidate()
+        return true
+    }
 
     private fun isClean(): Boolean =
         saveStatus == SaveStatus.SAVED && !saveInFlight && changeCounter == savedCounter
@@ -702,6 +823,9 @@ class NoteCanvasView @JvmOverloads constructor(
 
         // Selection overlay and transform handles.
         drawSelectionOverlay(canvas)
+
+        // Selected PDF text highlight.
+        drawTextSelection(canvas)
 
         // Freehand lasso trail.
         if (interaction == Interaction.MARQUEE && lassoActive && lassoPoints.size >= 2) {
@@ -1066,10 +1190,10 @@ class NoteCanvasView @JvmOverloads constructor(
                 startPanZoom(event, blockSingleFinger = true)
             } else if (now < palmGuardUntil) {
                 startPanZoom(event)
-            } else if (tool == Tool.SELECT) {
+            } else if (tool == Tool.SELECT || tool == Tool.TEXT) {
                 activePointerId = event.getPointerId(idx)
                 activeFromFinger = true
-                startPrimaryAction(contentPoint(event.getX(idx), event.getY(idx)), Tool.SELECT)
+                startPrimaryAction(contentPoint(event.getX(idx), event.getY(idx)), tool)
             } else if (drawWithFinger) {
                 activePointerId = event.getPointerId(idx)
                 activeFromFinger = true
@@ -1112,6 +1236,7 @@ class NoteCanvasView @JvmOverloads constructor(
             Interaction.MOVE_SELECTION -> handleMoveSelection(event)
             Interaction.SCALE_SELECTION -> handleScaleMove(event)
             Interaction.ROTATE_SELECTION -> handleRotateMove(event)
+            Interaction.TEXT_SELECT -> handleTextSelectMove(event)
             Interaction.NONE -> Unit
         }
     }
@@ -1135,6 +1260,7 @@ class NoteCanvasView @JvmOverloads constructor(
                 Interaction.MARQUEE -> finishMarquee()
                 Interaction.MOVE_SELECTION -> finishMoveSelection()
                 Interaction.SCALE_SELECTION, Interaction.ROTATE_SELECTION -> finishTransformSelection()
+                Interaction.TEXT_SELECT -> finishTextSelect()
                 else -> Unit
             }
             val wasStylus = stylusDown
@@ -1167,6 +1293,7 @@ class NoteCanvasView @JvmOverloads constructor(
             Interaction.MARQUEE -> finishMarquee()
             Interaction.MOVE_SELECTION -> finishMoveSelection()
             Interaction.SCALE_SELECTION, Interaction.ROTATE_SELECTION -> finishTransformSelection()
+            Interaction.TEXT_SELECT -> finishTextSelect()
             else -> Unit
         }
         if (stylusDown) {
@@ -1203,6 +1330,7 @@ class NoteCanvasView @JvmOverloads constructor(
         lassoPoints.clear()
         moveOrigin = null
         moveStartFrame = null
+        textSelecting = false
         clearTransformState()
         overscrollPull = 0f
         suppressPageRendering = false
@@ -1217,6 +1345,7 @@ class NoteCanvasView @JvmOverloads constructor(
         lassoPoints.clear()
         moveOrigin = null
         moveStartFrame = null
+        textSelecting = false
         clearTransformState()
         endPanZoom()
         interaction = Interaction.NONE
@@ -1479,6 +1608,7 @@ class NoteCanvasView @JvmOverloads constructor(
             }
             Tool.ERASER -> beginErase(p)
             Tool.SELECT -> beginSelect(p)
+            Tool.TEXT -> beginTextSelect(p)
         }
     }
 
@@ -1843,6 +1973,138 @@ class NoteCanvasView @JvmOverloads constructor(
         lassoActive = true
         interaction = Interaction.MARQUEE
         invalidate()
+    }
+
+    private fun beginTextSelect(p: Pt) {
+        clearSelection()
+        val idx = textCharAt(p)
+        textSelectAnchor = idx
+        textSelectCursor = idx
+        textSelecting = idx >= 0
+        interaction = Interaction.TEXT_SELECT
+        emitUi()
+        invalidate()
+    }
+
+    private fun textCharAt(p: Pt): Int {
+        if (textChars.isEmpty()) return -1
+        val tol = 14f * density / scale
+        var bestLine = -1
+        var bestLineDy = Float.MAX_VALUE
+        var lineStart = 0
+        val lineStarts = IntArray(textLines.size)
+        for ((li, line) in textLines.withIndex()) {
+            lineStarts[li] = lineStart
+            if (line.chars.isNotEmpty()) {
+                val dy = when {
+                    p.y < line.top -> line.top - p.y
+                    p.y > line.bottom -> p.y - line.bottom
+                    else -> 0f
+                }
+                if (dy < bestLineDy) {
+                    bestLineDy = dy
+                    bestLine = li
+                }
+            }
+            lineStart += line.chars.size
+        }
+        if (bestLine >= 0 && bestLineDy <= tol) {
+            val line = textLines[bestLine]
+            val startIdx = lineStarts[bestLine]
+            var chosen = -1
+            var chosenDx = Float.MAX_VALUE
+            for (k in line.chars.indices) {
+                val c = line.chars[k]
+                if (p.x >= c.left && p.x <= c.right) return startIdx + k
+                val dx = when {
+                    p.x < c.left -> c.left - p.x
+                    p.x > c.right -> p.x - c.right
+                    else -> 0f
+                }
+                if (dx < chosenDx) {
+                    chosenDx = dx
+                    chosen = startIdx + k
+                }
+            }
+            if (chosen >= 0) return chosen
+        }
+        var best = -1
+        var bestDist = Float.MAX_VALUE
+        for (i in textChars.indices) {
+            val c = textChars[i].ch
+            val dx = when {
+                p.x < c.left -> c.left - p.x
+                p.x > c.right -> p.x - c.right
+                else -> 0f
+            }
+            val dy = when {
+                p.y < c.top -> c.top - p.y
+                p.y > c.bottom -> p.y - c.bottom
+                else -> 0f
+            }
+            val d = hypot(dx, dy)
+            if (d < bestDist) {
+                bestDist = d
+                best = i
+            }
+        }
+        return if (bestDist <= tol * 1.5f) best else -1
+    }
+
+    private fun handleTextSelectMove(event: MotionEvent) {
+        val idx = event.findPointerIndex(activePointerId)
+        if (idx < 0) return
+        val hit = textCharAt(contentPoint(event.getX(idx), event.getY(idx)))
+        if (hit < 0) return
+        if (textSelectAnchor < 0) {
+            textSelectAnchor = hit
+            textSelectCursor = hit
+            textSelecting = true
+            emitUi()
+            invalidate()
+            return
+        }
+        if (textSelectCursor != hit) {
+            textSelectCursor = hit
+            emitUi()
+            invalidate()
+        }
+    }
+
+    private fun finishTextSelect() {
+        textSelecting = false
+        if (textSelectAnchor < 0 || textSelectCursor < 0) {
+            textSelectAnchor = -1
+            textSelectCursor = -1
+        }
+        emitUi()
+        invalidate()
+    }
+
+    private fun drawTextSelection(canvas: Canvas) {
+        val range = textSelectionRange() ?: return
+        var i = range.first
+        while (i <= range.last) {
+            val lineIndex = textChars[i].lineIndex
+            var minLeft = Float.MAX_VALUE
+            var maxRight = -Float.MAX_VALUE
+            var top = Float.MAX_VALUE
+            var bottom = -Float.MAX_VALUE
+            var j = i
+            while (j <= range.last && textChars[j].lineIndex == lineIndex) {
+                val c = textChars[j].ch
+                if (c.left < minLeft) minLeft = c.left
+                if (c.right > maxRight) maxRight = c.right
+                if (c.top < top) top = c.top
+                if (c.bottom > bottom) bottom = c.bottom
+                j++
+            }
+            if (maxRight > minLeft) {
+                val padY = 1.5f
+                canvas.drawRect(minLeft, top - padY, maxRight, bottom + padY, textSelectionFillPaint)
+            }
+            i = j
+        }
     }
 
     private fun addLassoPoint(p: Pt) {
@@ -2399,11 +2661,13 @@ class NoteCanvasView @JvmOverloads constructor(
         val selected = if (selectedSids.isEmpty()) emptyList() else annotations.filter { it.sid in selectedSids }
         val selectionTypes = selected.mapTo(LinkedHashSet()) { it.type }
         val selectionColor = selected.map { it.color and 0xFFFFFF }.distinct().singleOrNull()
+        val hasTextSelection = textSelectionRange() != null
         onUiState?.invoke(
             EditorUiState(
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 hasSelection = selectedSids.isNotEmpty(),
+                hasTextSelection = hasTextSelection,
                 selectionTypes = selectionTypes,
                 selectionColor = selectionColor,
                 saveStatus = saveStatus,

@@ -33,11 +33,12 @@ Version 0.2.0 — an early but working prototype. Built and exercised on an Andr
 
 - **Endless vertical paper** for Zumi notes: starts at the top, grows downward, has no margins and no “add page” button. Dragging past the bottom edge of the last page materialises the next page. Writing near the bottom of the last page also prepares the next page so a stroke can continue across it. Unused trailing pages are provisional: they appear on screen so you can keep scrolling and writing, but they are only saved once something is drawn on them, and empty trailing pages are trimmed when the note is saved.
 - **Page-break indicators** (on by default): a dashed seam and a `PAGE n` pill mark every hidden boundary between PDF pages. They are a UI overlay only — never saved into the PDF, never printed. The toggle lives in the top bar and the ⋮ menu.
-- **Tools** in one bottom toolbar: Pen, Highlighter, Underline, Strikeout, Squiggly (wavy underline), Eraser, Select.
+- **Tools** in one bottom toolbar: Pen, Highlighter, Underline, Strikeout, Squiggly (wavy underline), Eraser, Select, Text.
   - Pen, Underline, Strikeout and Squiggly share 8 colors and 3 line widths; Highlighter has 5 colors and 3 thicknesses. With Highlighter selected, the **Straight** chip toggles between freehand highlighting and dragging a straight highlight line (remembered across notes).
   - **Custom colors:** the rainbow swatch at the end of the palette opens an HSV picker (saturation/value square, hue strip and hex field). Up to 8 recent custom colors are appended to the pen or highlighter palette and remembered between sessions. Remove one by long-pressing its swatch in the toolbar, or via the × on the **Saved custom colors** row inside the picker (tapping a saved swatch there loads it into the picker).
   - Eraser removes whole strokes/objects as you drag over them, with three sizes (small, medium, large).
   - Select: draw a freehand **lasso** around items to select them; drag inside the selection to move it, drag a corner handle to scale it proportionally, drag an edge handle to scale horizontally or vertically only, drag the top dot handle to rotate it, tap a palette color or size to restyle the selection (pen widths, highlighter thicknesses and markup line widths are applied per annotation type), Delete removes it. The selection box rotates with the content (the rotate handle stays under the pointer like turning a compass), transforms keep selected elements inside the note bounds, and each gesture is one undo step. Selection groups segments that share a logical stroke id, even across a page seam.
+  - Text: drag across PDF text in an existing file to select it (the text layer is extracted when the PDF opens), then tap **Highlight**, **Underline**, **Strikeout** or **Squiggly** in the toolbar to apply standard PDF text-markup annotations aligned to the selected lines. Highlight uses the current highlighter color, line markup uses the current pen color/width; multi-line selections create one markup per line, and Clear dismisses the selection. Text selection covers horizontal text on unrotated pages.
   - Undo / Redo (up to 60 steps) for strokes, erases, moves and deletes.
 - **S Pen first**: the stylus draws, fingers scroll/pinch-zoom. A second finger during a finger-drawn stroke switches to pinch/pan and discards the unfinished mark. Finger and palm touches are ignored completely while the stylus is down or hovering, even if “Draw with finger” is enabled (tested with split touch streams in `StylusPalmTest`). The ⋮ menu has **S Pen button erases** (on by default, remembered across notes): while enabled, touching the screen with the S Pen side button held temporarily uses the eraser with the current eraser size. Legacy Samsung firmware actions 211–214 are rewritten to standard stylus-button events so this works on One UI 5 / Android 13 devices such as the Tab S6 Lite. If pressing the pen button also opens Samsung's Air Command popup, disable **Settings → Advanced features → S Pen → Air command → Open Air command with Pen button** (and optionally **Show Air command icon**); Samsung exposes no per-app API to block Air Command.
 - **Two-finger mode** (hand button in the top bar, also in the ⋮ menu, persisted across notes): like Samsung Notes’ S Pen-only mode — a single finger never scrolls, zooms or selects the page; two fingers are needed to pan and zoom. The stylus keeps working normally, including Select. A snackbar confirms when it is switched on. It and “Draw with finger” are mutually exclusive.
@@ -79,7 +80,7 @@ PDF has no infinite page. Zumi Notes keeps the **visible** surface continuous an
 - **No pressure-sensitive stroke width.** Ink is constant-width, smoothed from S Pen input, which keeps strokes identical in Zumi Notes and other PDF readers and keeps them fully editable. Pressure is deliberately deferred.
 - **Whole-file save.** Each autosave re-opens the PDF with PDFBox, updates annotations and rewrites the file. It runs off the main thread, but a very large lecture PDF will take noticeably longer to save than a small note. Incremental appends are the next optimisation.
 - **Unsupported PDF annotations are preserved but not drawn.** Links, stamps, text notes, form fields and other annotation types stay in the file when Zumi Notes saves, but the editor only renders the five types above. Links are not clickable in the editor.
-- **Rotated PDF pages** (`/Rotate` 90/180/270) are not handled correctly for imported files; Zumi-created pages are unrotated A4.
+- **Rotated PDF pages** (`/Rotate` 90/180/270) are not handled correctly for imported files; Zumi-created pages are unrotated A4, and text selection/markup skips rotated pages and rotated text.
 - **Encrypted / password-protected PDFs** cannot be opened yet (the editor shows an error).
 - **No text tool, shapes, images, page deletion/reordering, or handwriting search.**
 - **No library thumbnails, folder deletion, folder moving, or reordering.** Notes can be renamed, moved or deleted in-app; folders can be created and renamed; note reordering still uses the file manager.
@@ -208,6 +209,8 @@ adb shell am instrument -w -e class com.zumi.notes.StylusPalmTest \
 
 `VaultImportTest` covers importing an external PDF: it copies the bytes, renames a duplicate to `name (2).pdf`, and rejects a non-PDF file.
 
+`TextMarkupTest` generates a two-line text PDF, verifies the extracted text line geometry, selects lines via PDF coordinates, applies Underline, Highlight, multi-line Strikeout and Squiggly text markup, saves, and verifies the standard annotations and text layer survive a reload.
+
 The PDF round-trip was additionally checked manually during development with a generated two-page lecture PDF and pypdf/Poppler: split strokes remain exactly one `/Ink` object per page after reopen and re-save; highlights re-open as one stroke; text, links and existing Highlight/Underline/StrikeOut/Squiggly annotations survive a Zumi save.
 
 ## Testing on the real tablet
@@ -227,7 +230,6 @@ Things worth checking first on the Tab S6 Lite:
 
 - Incremental PDF saving / atomic replace, plus compaction of repeated saves.
 - Optional pressure-varying ink via appearance streams (with the documented cross-editor caveat).
-- Text selection and text markup on existing PDF text (Foxit-style underline/squiggly on selected text).
 - Shapes and typed text boxes.
 - Real PDF thumbnails, folder deletion/moving, recent notes.
 - Rotation-safe annotation mapping for imported PDFs.

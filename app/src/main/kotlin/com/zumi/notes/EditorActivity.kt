@@ -629,6 +629,15 @@ private fun EditorScreen(
                 canUndo = ui.canUndo,
                 canRedo = ui.canRedo,
                 hasSelection = ui.hasSelection && selectedTool == Tool.SELECT,
+                hasTextSelection = ui.hasTextSelection && selectedTool == Tool.TEXT,
+                onApplyTextStyle = { type ->
+                    val v = canvas ?: return@EditorToolbar
+                    when (type) {
+                        AnnotationType.HIGHLIGHT -> v.applyTextMarkup(type, markerColor, MARKER_WIDTHS[markerSizeIndex])
+                        else -> v.applyTextMarkup(type, penColor, markupWidthFor(PEN_WIDTHS[penSizeIndex]))
+                    }
+                },
+                onClearTextSelection = { canvas?.clearTextSelection() },
                 onUndo = { canvas?.undo() },
                 onRedo = { canvas?.redo() },
                 onDelete = { canvas?.deleteSelection() },
@@ -843,6 +852,9 @@ private fun EditorToolbar(
     canUndo: Boolean,
     canRedo: Boolean,
     hasSelection: Boolean,
+    hasTextSelection: Boolean,
+    onApplyTextStyle: (AnnotationType) -> Unit,
+    onClearTextSelection: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onDelete: () -> Unit,
@@ -872,7 +884,27 @@ private fun EditorToolbar(
         Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
             // Row 1 — colors and sizes (or a short hint for eraser/select)
             Box(Modifier.fillMaxWidth().height(38.dp), contentAlignment = Alignment.CenterStart) {
-                if (showColors || isEraser) {
+                if (selectedTool == Tool.TEXT) {
+                    if (hasTextSelection) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextStyleChip("Highlight") { onApplyTextStyle(AnnotationType.HIGHLIGHT) }
+                            TextStyleChip("Underline") { onApplyTextStyle(AnnotationType.UNDERLINE) }
+                            TextStyleChip("Strikeout") { onApplyTextStyle(AnnotationType.STRIKEOUT) }
+                            TextStyleChip("Squiggly") { onApplyTextStyle(AnnotationType.SQUIGGLY) }
+                        }
+                    } else {
+                        Text(
+                            "Drag across PDF text to select it",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Muted,
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
+                    }
+                } else if (showColors || isEraser) {
                     Row(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -980,8 +1012,33 @@ private fun EditorToolbar(
                         onClick = onDelete,
                     )
                 }
+                if (hasTextSelection) {
+                    ActionButton(
+                        icon = { Icon(Icons.Outlined.Close, contentDescription = "Clear text selection", modifier = Modifier.size(21.dp)) },
+                        label = "Clear",
+                        enabled = true,
+                        onClick = onClearTextSelection,
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun TextStyleChip(label: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(9.dp),
+        color = Card,
+        border = BorderStroke(1.dp, Line),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Ink,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
     }
 }
 
@@ -1418,6 +1475,14 @@ private fun ToolGlyph(tool: Tool, color: Color, modifier: Modifier = Modifier) {
                 drawLine(color, o(9.5f, 12.5f), o(11.5f, 14.5f), strokeWidth = 1.5f * s, cap = StrokeCap.Round)
                 drawLine(color, o(11.5f, 14.5f), o(15f, 10f), strokeWidth = 1.5f * s, cap = StrokeCap.Round)
                 if (r <= 0f) Unit
+            }
+            Tool.TEXT -> {
+                // Text cursor with selection bars.
+                drawLine(color, o(8f, 5.5f), o(16f, 5.5f), strokeWidth = 1.8f * s, cap = StrokeCap.Round)
+                drawLine(color, o(12f, 5.5f), o(12f, 18.5f), strokeWidth = 1.8f * s, cap = StrokeCap.Round)
+                drawLine(color, o(8f, 18.5f), o(16f, 18.5f), strokeWidth = 1.8f * s, cap = StrokeCap.Round)
+                drawLine(color, o(4f, 8f), o(4f, 16f), strokeWidth = 1.2f * s, cap = StrokeCap.Round, alpha = 0.45f)
+                drawLine(color, o(20f, 8f), o(20f, 16f), strokeWidth = 1.2f * s, cap = StrokeCap.Round, alpha = 0.45f)
             }
         }
     }
