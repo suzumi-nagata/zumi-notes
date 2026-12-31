@@ -16,7 +16,7 @@ Zumi Notes treats a folder as your vault: every note is an ordinary PDF living i
 
 ## Status
 
-Version 0.1.0 — an early but working prototype. Built and exercised on an Android 13 tablet emulator (API 33, x86_64) and installed on the physical Galaxy Tab S6 Lite (SM-P615, Android 13) for S Pen testing. Real-device tuning of pen feel continues; see [Testing on the real tablet](#testing-on-the-real-tablet).
+Version 0.1.0 — an early but working prototype. Built and exercised on an Android 13 tablet emulator (API 33, x86_64) and installed on the physical Galaxy Tab S6 Lite (SM-P615, Android 13) for S Pen testing. Real-device tuning of pen feel continues; see [Testing on the real tablet](#testing-on-the-real-tablet). The current version and changelog live in [`release.json`](release.json), and release history is in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## What works today
 
@@ -97,7 +97,7 @@ Requirements: JDK 17+ (Gradle provisions a Java 17 toolchain through foojay if n
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The debug APK includes `arm64-v8a` (the tablet) and `x86_64` (the emulator). For a smaller release build, restrict `abiFilters` in `app/build.gradle.kts` to `arm64-v8a`.
+The debug APK includes `arm64-v8a` (the tablet) and `x86_64` (the emulator). For a smaller release build, restrict `abiFilters` in `app/build.gradle.kts` to `arm64-v8a`. The app's `versionName` and `versionCode` are read from `release.json`; do not edit them in Gradle.
 
 ### Architecture at a glance
 
@@ -110,20 +110,65 @@ The debug APK includes `arm64-v8a` (the tablet) and `x86_64` (the emulator). For
 | PDF page rasterisation (PDFium worker thread, coalesced priority queue, byte-bounded LRU cache with lower-res fallback) | `pdf/PdfPageRenderer.kt` |
 | Vault / SAF helpers | `vault/VaultStore.kt` |
 | Geometry and annotation model | `model/Model.kt` |
+| Version/changelog source, generator and contributor rules | `release.json`, `scripts/release.py`, `CHANGELOG.md`, `AGENTS.md`, `CLAUDE.md` |
 
 Libraries: Jetpack Compose + Material 3, AndroidX DocumentFile, `com.github.mhiew:pdfium-android` (PDFium rendering, annotations disabled in the base bitmap because Zumi draws its own overlay), `com.tom-roush:pdfbox-android` (PDF parsing/writing).
+
+## Versioning, changelog and releases
+
+[`release.json`](release.json) is the single source of truth for the version and changelog:
+
+```json
+{
+  "version": "0.1.0",
+  "versionCode": 1,
+  "releases": [
+    {
+      "version": "0.1.0",
+      "date": "2026-12-31",
+      "sections": {
+        "Added": ["..."],
+        "Fixed": ["..."],
+        "Documentation": ["..."]
+      }
+    }
+  ]
+}
+```
+
+- `version` and `versionCode` are read directly by `app/build.gradle.kts` and by CI, so the app version is defined in one place.
+- Each entry in `releases` holds curated changelog bullets grouped into `Added`, `Changed`, `Fixed`, `Removed`, `Security` and `Documentation`.
+- [`CHANGELOG.md`](CHANGELOG.md) is generated from `release.json`; do not edit it by hand.
+- `scripts/release.py` (Python 3 standard library only) generates the changelog, prints release notes for a version, and validates tags:
+
+```bash
+python3 scripts/release.py changelog          # regenerate CHANGELOG.md
+python3 scripts/release.py changelog --check  # CI check that CHANGELOG.md is in sync
+python3 scripts/release.py notes --version 0.1.0
+python3 scripts/release.py version
+python3 scripts/release.py check-tag v0.1.0
+```
+
+To prepare a release: update `version` and `versionCode` in `release.json`, add a release entry at the top of `releases`, run `python3 scripts/release.py changelog`, commit both files, and push a matching tag (`git tag v0.1.1 && git push origin v0.1.1`). Alternatively, run the **Android CI** workflow manually from the Actions tab with **Publish a GitHub Release** checked; CI creates the tag if it does not exist. In both cases CI rejects a tag that does not match `v<version>` and uses the matching changelog section as the release notes.
+
+## Commit messages: Scoped Commits
+
+This repository uses [Scoped Commits](https://scopedcommits.com/): commit subjects are `<scope>: <description>`, for example `editor: add pinch dead zone for two-finger scrolling`. Scopes name subsystems (`app`, `editor`, `pdf`, `vault`, `model`, `release`, `ci`, `tests`, `build`, `docs`), not change types — do not use Conventional Commits prefixes like `feat:` or `fix:`. The full convention, examples and release workflow are in [`AGENTS.md`](AGENTS.md), which [`CLAUDE.md`](CLAUDE.md) imports for Claude Code.
+
+Changelog entries are curated in `release.json` rather than generated from commit messages: Scoped Commits are for history, while the changelog is written for users (the Scoped Commits FAQ recommends keeping them separate).
 
 ## Continuous integration
 
 GitHub Actions (`.github/workflows/android-ci.yml`) runs on every push to `main`, on pull requests, on version tags (`v*`) and on demand:
 
+- validates release metadata: `CHANGELOG.md` matches `release.json`, the version has a release entry, and a pushed tag equals `v<version>`;
 - sets up JDK 17 and the Android SDK (platform 36 + build-tools 36.1.0);
 - builds the debug APK and the instrumentation test APK (`:app:assembleDebug :app:assembleDebugAndroidTest`);
 - runs `:app:lintDebug`;
 - uploads the debug APK as the `zumi-notes-debug-apk` workflow artifact (requires a GitHub login to download, and artifacts expire);
-- on version tags, additionally attaches `zumi-notes-<tag>-debug.apk` to a GitHub Release, giving a direct public download link such as `https://github.com/suzumi-nagata/zumi-notes/releases/download/v0.1.0/zumi-notes-v0.1.0-debug.apk`.
+- on version tags, or a manual run with **Publish a GitHub Release** checked, creates or updates a GitHub Release with the matching `release.json` changelog section as its notes and attaches `zumi-notes-<tag>-debug.apk`, giving a direct public download link such as `https://github.com/suzumi-nagata/zumi-notes/releases/download/v0.1.0/zumi-notes-v0.1.0-debug.apk`.
 
-To publish a build: bump `versionName` if needed, commit, then push a tag (`git tag v0.1.1 && git push origin v0.1.1`). CI builds the tagged commit and publishes or updates that release. Note that CI builds use the ephemeral debug keystore, so a newer CI build may need the previous one uninstalled before installing.
+Note that CI builds use the ephemeral debug keystore, so a newer CI build may need the previous one uninstalled before installing.
 
 The instrumentation tests are not run in CI yet (they need an Android emulator); they are run locally on the emulator with the commands below.
 
@@ -170,7 +215,7 @@ Things worth checking first on the Tab S6 Lite:
 - Incremental PDF saving / atomic replace, plus compaction of repeated saves.
 - Optional pressure-varying ink via appearance streams (with the documented cross-editor caveat).
 - Text selection and text markup on existing PDF text (Foxit-style underline/squiggly on selected text).
-- Lasso selection, shapes and typed text boxes.
-- Real PDF thumbnails, rename/delete in the library, recent notes.
+- Shapes and typed text boxes.
+- Real PDF thumbnails, folder deletion/moving, recent notes.
 - Rotation-safe annotation mapping for imported PDFs.
 - Optional OneDrive (Microsoft Graph) sync provider.

@@ -1,7 +1,16 @@
+import groovy.json.JsonSlurper
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
 }
+
+// release.json is the single source of truth for the app version and changelog.
+val releaseConfig = JsonSlurper().parseText(
+  providers.fileContents(rootProject.layout.projectDirectory.file("release.json")).asText.get()
+) as Map<*, *>
+val appVersionName = releaseConfig["version"] as String
+val appVersionCode = (releaseConfig["versionCode"] as Number).toInt()
 
 android {
   namespace = "com.zumi.notes"
@@ -11,8 +20,8 @@ android {
     applicationId = "com.zumi.notes"
     minSdk = 26
     targetSdk = 36
-    versionCode = 1
-    versionName = "0.1.0"
+    versionCode = appVersionCode
+    versionName = appVersionName
     ndk {
       abiFilters += listOf("arm64-v8a", "x86_64")
     }
