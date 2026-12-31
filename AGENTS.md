@@ -62,6 +62,15 @@ docs: document scoped commits and the release process
 
 ## Versioning, changelog and releases
 
+- **Publish only when explicitly asked.** Never create or push a `v*` tag, run the workflow
+  with `publish_release` enabled, or create/edit a GitHub Release unless the user explicitly
+  asked to publish a release. Local APK builds, tablet installs, pushes to `main` and CI runs
+  are not permission to publish.
+- **Do not release per feature.** Plan, implement and test features first; let unreleased
+  changes accumulate on `main` and on the tablet until the user asks to cut a release.
+  Bumping `version`/`versionCode`, adding a `release.json` entry and regenerating
+  `CHANGELOG.md` is part of preparing an explicitly requested release, not an automatic
+  follow-up to each feature.
 - `release.json` is the **single source of truth** for the app `version`, `versionCode` and the
   curated changelog. `app/build.gradle.kts` reads the version from it; never hard-code the
   version in Gradle, workflows or scripts.
@@ -70,7 +79,7 @@ docs: document scoped commits and the release process
   changelog entries from commit messages: Scoped Commits are for history, while the changelog
   is curated for users (the Scoped Commits FAQ explicitly recommends against deriving
   changelogs from commit logs).
-- To prepare a release:
+- To prepare a release (only after the user explicitly asks to publish one):
   1. Update `version` and `versionCode` at the top of `release.json`.
   2. Add a new release object at the top of `releases` with `version`, `date` and `sections`
      (`Added`, `Changed`, `Fixed`, `Removed`, `Security`, `Documentation`) containing curated

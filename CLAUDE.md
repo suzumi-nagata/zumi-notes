@@ -1,11 +1,24 @@
 # CLAUDE.md
 
-Project instructions for this repository live in `AGENTS.md` and apply to all work here.
+## Publishing directive (strict)
 
-Key rule: this project uses **Scoped Commits** (https://scopedcommits.com/), not Conventional
-Commits. Format commit subjects as `<scope>: <description>` (for example
+**Only publish a version when the user explicitly asks to publish a release.** Never create or
+push a version tag (`v*`), run the release workflow with `publish_release`, or create/edit a
+GitHub Release unless the user has explicitly requested publishing in that conversation.
+Building a local APK, installing it on the tablet, pushing code to `main`, or letting CI run is
+**not** permission to publish.
+
+Features should be planned, implemented and tested before publishing. There is no release per
+feature: let changes accumulate and become established on `main` and on the tablet, and wait
+for an explicit request before bumping the version, updating `release.json`/`CHANGELOG.md`,
+tagging or publishing.
+
+## Commit messages
+
+This project uses **Scoped Commits** (https://scopedcommits.com/), not Conventional Commits.
+Format commit subjects as `<scope>: <description>` (for example
 `editor: add pinch dead zone for two-finger scrolling`) and never use `feat:` / `fix:` /
 `chore:` prefixes. Valid scopes, version/changelog rules and build/test commands are listed in
-`AGENTS.md`.
+`AGENTS.md` below.
 
 @AGENTS.md

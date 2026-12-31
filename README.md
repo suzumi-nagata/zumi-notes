@@ -149,6 +149,8 @@ python3 scripts/release.py version
 python3 scripts/release.py check-tag v0.1.0
 ```
 
+Releases are only cut when explicitly requested; unreleased features accumulate on `main`, get tested first, and are batched into a release instead of one release per feature.
+
 To prepare a release: update `version` and `versionCode` in `release.json`, add a release entry at the top of `releases`, run `python3 scripts/release.py changelog`, commit both files, and push a matching tag (`git tag v0.1.1 && git push origin v0.1.1`). Alternatively, run the **Android CI** workflow manually from the Actions tab with **Publish a GitHub Release** checked; CI creates the tag if it does not exist. In both cases CI rejects a tag that does not match `v<version>` and uses the matching changelog section as the release notes.
 
 ## Commit messages: Scoped Commits
