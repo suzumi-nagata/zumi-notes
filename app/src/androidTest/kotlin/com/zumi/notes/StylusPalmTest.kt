@@ -398,6 +398,30 @@ class StylusPalmTest {
     }
 
     @Test
+    fun straightHighlightDrawsStraightTwoPointHighlight() {
+        val view = createView()
+        view.straightHighlight = true
+        view.setTool(Tool.HIGHLIGHTER, 0x33AA55, 10f)
+        val s0 = SystemClock.uptimeMillis()
+        send(
+            view,
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_DOWN, 200f, 400f, s0, s0),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 400f, 460f, s0, s0 + 16),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_MOVE, 600f, 400f, s0, s0 + 32),
+            event(InputDevice.SOURCE_STYLUS, MotionEvent.ACTION_UP, 600f, 400f, s0, s0 + 48),
+        )
+        assertEquals(1, view.annotationCountForTest())
+        val ann = view.annotationsForTest().single()
+        assertEquals(AnnotationType.HIGHLIGHT, ann.type)
+        assertEquals(10f, ann.width, 0.001f)
+        assertEquals(1, ann.paths.size)
+        val path = ann.paths.single()
+        assertEquals("straight highlight should store only its two endpoints", 2, path.size)
+        assertEquals(path[0].y, path[1].y, 0.01f)
+        assertTrue("highlight should span the drag distance", path[1].x - path[0].x > 100f)
+    }
+
+    @Test
     fun eraserSizeControlsEraseReach() {
         val view = createView()
         val s0 = SystemClock.uptimeMillis()

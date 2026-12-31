@@ -144,6 +144,7 @@ private data class ColorRemoval(val highlighter: Boolean, val index: Int)
 private const val EDITOR_PREFS = "zumi_editor"
 private const val PREF_CUSTOM_PEN = "custom_pen_colors"
 private const val PREF_CUSTOM_MARKER = "custom_marker_colors"
+private const val PREF_STRAIGHT_HIGHLIGHT = "straight_highlight"
 
 private fun rgbToHsv(rgb: Int): FloatArray {
     val hsv = FloatArray(3)
@@ -361,6 +362,12 @@ private fun EditorScreen(
     var eraserSizeIndex by remember { mutableIntStateOf(1) }
     var drawWithFinger by remember { mutableStateOf(initialFingerDraw) }
     var twoFingerOnly by remember { mutableStateOf(initialTwoFingerOnly && !initialFingerDraw) }
+    var straightHighlight by remember {
+        mutableStateOf(
+            context.getSharedPreferences(EDITOR_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(PREF_STRAIGHT_HIGHLIGHT, false)
+        )
+    }
     var showBoundaries by remember { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
     var toolbarHeightPx by remember { mutableIntStateOf(0) }
@@ -478,10 +485,14 @@ private fun EditorScreen(
 
     BackHandler(enabled = true) { exitWithSave() }
 
-    LaunchedEffect(selectedTool, activeColor, activeWidth, eraserSizeIndex, drawWithFinger, twoFingerOnly, showBoundaries, canvas) {
+    LaunchedEffect(
+        selectedTool, activeColor, activeWidth, eraserSizeIndex, straightHighlight,
+        drawWithFinger, twoFingerOnly, showBoundaries, canvas,
+    ) {
         val v = canvas ?: return@LaunchedEffect
         v.setTool(selectedTool, activeColor, activeWidth)
         v.eraserRadius = ERASER_RADII[eraserSizeIndex]
+        v.straightHighlight = straightHighlight
         v.drawWithFinger = drawWithFinger
         v.twoFingerOnly = twoFingerOnly
         v.showBoundaries = showBoundaries
@@ -559,6 +570,12 @@ private fun EditorScreen(
                 onAddCustomColor = { colorPickerTarget = paletteIsHighlighter },
                 onRemoveCustomColor = { index ->
                     pendingColorRemoval = ColorRemoval(paletteIsHighlighter, index)
+                },
+                straightHighlight = straightHighlight,
+                onToggleStraightHighlight = {
+                    straightHighlight = !straightHighlight
+                    context.getSharedPreferences(EDITOR_PREFS, Context.MODE_PRIVATE)
+                        .edit().putBoolean(PREF_STRAIGHT_HIGHLIGHT, straightHighlight).apply()
                 },
                 markerStyle = paletteIsHighlighter,
                 selectedSizeIndex = when {
@@ -782,6 +799,8 @@ private fun EditorToolbar(
     onSelectColor: (Int) -> Unit,
     onAddCustomColor: () -> Unit,
     onRemoveCustomColor: (Int) -> Unit,
+    straightHighlight: Boolean,
+    onToggleStraightHighlight: () -> Unit,
     markerStyle: Boolean,
     selectedSizeIndex: Int,
     onSelectSize: (Int) -> Unit,
@@ -852,6 +871,24 @@ private fun EditorToolbar(
                                     )
                                 }
                                 CustomColorButton(onClick = onAddCustomColor)
+                                if (selectedTool == Tool.HIGHLIGHTER) {
+                                    Surface(
+                                        onClick = onToggleStraightHighlight,
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = if (straightHighlight) VermilionSoft else Color.Transparent,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (straightHighlight) Vermilion.copy(alpha = 0.35f) else Line,
+                                        ),
+                                    ) {
+                                        Text(
+                                            "Straight",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (straightHighlight) Vermilion else Muted,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
                             }
                         } else {
                             Spacer(Modifier.width(10.dp))

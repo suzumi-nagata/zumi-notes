@@ -65,7 +65,7 @@ class NoteCanvasView @JvmOverloads constructor(
 ) : View(context, attrs) {
 
     private enum class Interaction { NONE, DRAW, MARKUP, ERASE, MARQUEE, MOVE_SELECTION, PAN_ZOOM }
-    private enum class DrawKind { PEN, HIGHLIGHT, MARKUP }
+    private enum class DrawKind { PEN, HIGHLIGHT, STRAIGHT_HIGHLIGHT, MARKUP }
 
     var onUiState: ((EditorUiState) -> Unit)? = null
     var drawWithFinger: Boolean = false
@@ -82,6 +82,12 @@ class NoteCanvasView @JvmOverloads constructor(
     var eraserRadius: Float = 9f
         set(value) {
             field = value.coerceAtLeast(2f)
+            invalidate()
+        }
+    /** When true, the highlighter draws a straight line from touch-down to touch-up. */
+    var straightHighlight: Boolean = false
+        set(value) {
+            field = value
             invalidate()
         }
 
@@ -855,6 +861,13 @@ class NoteCanvasView @JvmOverloads constructor(
                 val end = liveEnd ?: return
                 val (a, b) = Geometry.normalizeLeftToRight(start, end)
                 if (hypot(b.x - a.x, b.y - a.y) < 1.5f) return
+                if (drawKind == DrawKind.STRAIGHT_HIGHLIGHT) {
+                    val path = Path()
+                    path.moveTo(a.x, a.y)
+                    path.lineTo(b.x, b.y)
+                    drawHighlight(canvas, path, activeWidth, activeColor, Geometry.HIGHLIGHT_OPACITY)
+                    return
+                }
                 inkPaint.color = activeColor or 0xFF000000.toInt()
                 inkPaint.alpha = 255
                 inkPaint.strokeWidth = activeWidth
@@ -1397,12 +1410,17 @@ class NoteCanvasView @JvmOverloads constructor(
                 liveStart = cp
                 liveEnd = cp
                 liveRaw.add(cp)
-                drawKind = when (effectiveTool) {
-                    Tool.PEN -> DrawKind.PEN
-                    Tool.HIGHLIGHTER -> DrawKind.HIGHLIGHT
+                drawKind = when {
+                    effectiveTool == Tool.PEN -> DrawKind.PEN
+                    effectiveTool == Tool.HIGHLIGHTER && straightHighlight -> DrawKind.STRAIGHT_HIGHLIGHT
+                    effectiveTool == Tool.HIGHLIGHTER -> DrawKind.HIGHLIGHT
                     else -> DrawKind.MARKUP
                 }
-                interaction = if (drawKind == DrawKind.MARKUP) Interaction.MARKUP else Interaction.DRAW
+                interaction = if (drawKind == DrawKind.MARKUP || drawKind == DrawKind.STRAIGHT_HIGHLIGHT) {
+                    Interaction.MARKUP
+                } else {
+                    Interaction.DRAW
+                }
                 invalidate()
             }
             Tool.ERASER -> beginErase(p)
@@ -1416,12 +1434,16 @@ class NoteCanvasView @JvmOverloads constructor(
         val idx = event.findPointerIndex(activePointerId)
         if (idx < 0) return
         val kind = drawKind ?: return
-        if (kind == DrawKind.MARKUP) {
+        if (kind == DrawKind.MARKUP || kind == DrawKind.STRAIGHT_HIGHLIGHT) {
             val p = contentPoint(event.getX(idx), event.getY(idx))
             val page = activePage ?: metrics.pages.getOrNull(pageForPoint(liveStart ?: p)) ?: metrics.pages.firstOrNull() ?: return
             val clamped = Pt(
                 p.x.coerceIn(page.left, page.right),
-                if (mode == NoteMode.PAGED) p.y.coerceIn(page.top, page.bottom) else p.y,
+                if (mode == NoteMode.PAGED || kind == DrawKind.STRAIGHT_HIGHLIGHT) {
+                    p.y.coerceIn(page.top, page.bottom)
+                } else {
+                    p.y
+                },
             )
             liveEnd = clamped
             invalidate()
@@ -1484,6 +1506,25 @@ class NoteCanvasView @JvmOverloads constructor(
                 redoStack.clear()
                 annotations.add(ann)
                 markDirty()
+            }
+            DrawKind.STRAIGHT_HIGHLIGHT -> {
+                val start = liveStart
+                val end = liveEnd
+                if (start != null && end != null) {
+                    val (a, b) = Geometry.normalizeLeftToRight(start, end)
+                    if (hypot(b.x - a.x, b.y - a.y) >= 3f) {
+                        val ann = NoteAnnotation(
+                            id = nextId++, sid = sid, type = AnnotationType.HIGHLIGHT,
+                            color = activeColor, opacity = Geometry.HIGHLIGHT_OPACITY,
+                            width = activeWidth, paths = listOf(listOf(a, b)),
+                        )
+                        undoStack.addLast(snapshot)
+                        if (undoStack.size > 60) undoStack.removeFirst()
+                        redoStack.clear()
+                        annotations.add(ann)
+                        markDirty()
+                    }
+                }
             }
             DrawKind.MARKUP -> {
                 val start = liveStart

@@ -34,7 +34,7 @@ Version 0.2.0 — an early but working prototype. Built and exercised on an Andr
 - **Endless vertical paper** for Zumi notes: starts at the top, grows downward, has no margins and no “add page” button. Dragging past the bottom edge of the last page materialises the next page. Writing near the bottom of the last page also prepares the next page so a stroke can continue across it. Unused trailing pages are provisional: they appear on screen so you can keep scrolling and writing, but they are only saved once something is drawn on them, and empty trailing pages are trimmed when the note is saved.
 - **Page-break indicators** (on by default): a dashed seam and a `PAGE n` pill mark every hidden boundary between PDF pages. They are a UI overlay only — never saved into the PDF, never printed. The toggle lives in the top bar and the ⋮ menu.
 - **Tools** in one bottom toolbar: Pen, Highlighter, Underline, Strikeout, Squiggly (wavy underline), Eraser, Select.
-  - Pen, Underline, Strikeout and Squiggly share 8 colors and 3 line widths; Highlighter has 5 colors and 3 thicknesses.
+  - Pen, Underline, Strikeout and Squiggly share 8 colors and 3 line widths; Highlighter has 5 colors and 3 thicknesses. With Highlighter selected, the **Straight** chip toggles between freehand highlighting and dragging a straight highlight line (remembered across notes).
   - **Custom colors:** the rainbow swatch at the end of the palette opens an HSV picker (saturation/value square, hue strip and hex field). Up to 8 recent custom colors are appended to the pen or highlighter palette and remembered between sessions. Remove one by long-pressing its swatch in the toolbar, or via the × on the **Saved custom colors** row inside the picker (tapping a saved swatch there loads it into the picker).
   - Eraser removes whole strokes/objects as you drag over them, with three sizes (small, medium, large).
   - Select: draw a freehand **lasso** around items to select them; drag inside the selection to move it, tap a palette color or size to restyle the selection (pen widths, highlighter thicknesses and markup line widths are applied per annotation type), Delete removes it. Selection groups segments that share a logical stroke id, even across a page seam.
@@ -173,7 +173,7 @@ GitHub Actions (`.github/workflows/android-ci.yml`) runs on every push to `main`
 
 Note that CI builds use the ephemeral debug keystore, so a newer CI build may need the previous one uninstalled before installing.
 
-The instrumentation tests are not run in CI yet (they need an Android emulator); they are run locally on the emulator with the commands below. There are 11 tests in `StylusPalmTest`.
+The instrumentation tests are not run in CI yet (they need an Android emulator); they are run locally on the emulator with the commands below. There are 12 tests in `StylusPalmTest`.
 
 ## Tests
 
@@ -200,6 +200,7 @@ adb shell am instrument -w -e class com.zumi.notes.StylusPalmTest \
 9. A page revealed by scrolling is not saved while unused, is saved when drawn on, and is trimmed again when its only stroke is undone.
 10. Eraser size controls erase reach: a small eraser misses a nearby stroke that a large eraser removes.
 11. A selected stroke can be recolored and resized, and undo restores its previous width.
+12. Straight-highlight mode stores a straight two-point highlight between drag start and end.
 
 `VaultImportTest` covers importing an external PDF: it copies the bytes, renames a duplicate to `name (2).pdf`, and rejects a non-PDF file.
 
