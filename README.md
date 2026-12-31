@@ -1,5 +1,7 @@
 # Zumi Notes
 
+[![Android CI](https://github.com/suzumi-nagata/zumi-notes/actions/workflows/android-ci.yml/badge.svg)](https://github.com/suzumi-nagata/zumi-notes/actions/workflows/android-ci.yml)
+
 A small, local-first Android handwriting app for class notes and PDFs.
 
 Zumi Notes treats a folder as your vault: every note is an ordinary PDF living in that folder, and every pen stroke, highlight and underline is saved as a **standard PDF annotation inside the same file**. There is no export step, no proprietary container and no account. A folder synced with Syncthing (or any folder-sync tool) is synced with Zumi Notes.
@@ -110,6 +112,17 @@ The debug APK includes `arm64-v8a` (the tablet) and `x86_64` (the emulator). For
 | Geometry and annotation model | `model/Model.kt` |
 
 Libraries: Jetpack Compose + Material 3, AndroidX DocumentFile, `com.github.mhiew:pdfium-android` (PDFium rendering, annotations disabled in the base bitmap because Zumi draws its own overlay), `com.tom-roush:pdfbox-android` (PDF parsing/writing).
+
+## Continuous integration
+
+GitHub Actions (`.github/workflows/android-ci.yml`) runs on every push to `main`, on pull requests, and on demand:
+
+- sets up JDK 17 and the Android SDK (platform 36 + build-tools 36.1.0);
+- builds the debug APK and the instrumentation test APK (`:app:assembleDebug :app:assembleDebugAndroidTest`);
+- runs `:app:lintDebug`;
+- uploads the debug APK as the `zumi-notes-debug-apk` workflow artifact.
+
+The instrumentation tests are not run in CI yet (they need an Android emulator); they are run locally on the emulator with the commands below.
 
 ## Tests
 
