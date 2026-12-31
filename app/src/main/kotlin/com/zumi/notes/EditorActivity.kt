@@ -12,7 +12,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PanTool
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -133,7 +136,9 @@ private fun markupWidthFor(penWidth: Float): Float = when {
     else -> 2.8f
 }
 
-private const val MAX_CUSTOM_COLORS = 4
+private const val MAX_CUSTOM_COLORS = 8
+
+private data class ColorRemoval(val highlighter: Boolean, val index: Int)
 private const val EDITOR_PREFS = "zumi_editor"
 private const val PREF_CUSTOM_PEN = "custom_pen_colors"
 private const val PREF_CUSTOM_MARKER = "custom_marker_colors"
@@ -348,6 +353,7 @@ private fun EditorScreen(
     var penColorIndex by remember { mutableIntStateOf(0) }
     var markerColorIndex by remember { mutableIntStateOf(0) }
     var colorPickerTarget by remember { mutableStateOf<Boolean?>(null) }
+    var pendingColorRemoval by remember { mutableStateOf<ColorRemoval?>(null) }
     var penSizeIndex by remember { mutableIntStateOf(1) }
     var markerSizeIndex by remember { mutableIntStateOf(1) }
     var drawWithFinger by remember { mutableStateOf(initialFingerDraw) }
@@ -421,6 +427,31 @@ private fun EditorScreen(
         }
         if (highlighter) markerColorIndex = idx else penColorIndex = idx
         colorPickerTarget = null
+    }
+
+    fun removeCustomColor(highlighter: Boolean, index: Int) {
+        val list = if (highlighter) markerColorList else penColorList
+        val builtin = if (highlighter) HIGHLIGHT_COLORS.size else PEN_COLORS.size
+        if (index < builtin || index >= list.size) return
+        list.removeAt(index)
+        saveCustomColors(
+            context,
+            if (highlighter) PREF_CUSTOM_MARKER else PREF_CUSTOM_PEN,
+            list.drop(builtin),
+        )
+        if (highlighter) {
+            markerColorIndex = when {
+                markerColorIndex == index -> 0
+                markerColorIndex > index -> markerColorIndex - 1
+                else -> markerColorIndex.coerceAtMost(list.lastIndex)
+            }
+        } else {
+            penColorIndex = when {
+                penColorIndex == index -> 0
+                penColorIndex > index -> penColorIndex - 1
+                else -> penColorIndex.coerceAtMost(list.lastIndex)
+            }
+        }
     }
 
     fun exitWithSave() {
@@ -508,6 +539,9 @@ private fun EditorScreen(
                     if (selectedTool == Tool.HIGHLIGHTER) markerColorIndex = index else penColorIndex = index
                 },
                 onAddCustomColor = { colorPickerTarget = selectedTool == Tool.HIGHLIGHTER },
+                onRemoveCustomColor = { index ->
+                    pendingColorRemoval = ColorRemoval(selectedTool == Tool.HIGHLIGHTER, index)
+                },
                 selectedSizeIndex = if (selectedTool == Tool.HIGHLIGHTER) markerSizeIndex else penSizeIndex,
                 onSelectSize = { index ->
                     if (selectedTool == Tool.HIGHLIGHTER) markerSizeIndex = index else penSizeIndex = index
@@ -527,10 +561,53 @@ private fun EditorScreen(
     }
 
     colorPickerTarget?.let { highlighter ->
+        val pickerList = if (highlighter) markerColorList else penColorList
+        val pickerBuiltin = if (highlighter) HIGHLIGHT_COLORS.size else PEN_COLORS.size
         ColorPickerDialog(
             initialColor = if (highlighter) markerColor else penColor,
+            savedColors = pickerList.drop(pickerBuiltin),
+            onRemoveSavedColor = { rgb ->
+                val idx = pickerList.indexOf(rgb)
+                if (idx >= 0) removeCustomColor(highlighter, idx)
+            },
             onDismiss = { colorPickerTarget = null },
             onApply = { rgb -> addCustomColor(rgb) },
+        )
+    }
+
+    pendingColorRemoval?.let { request ->
+        val list = if (request.highlighter) markerColorList else penColorList
+        val rgb = list.getOrNull(request.index)
+        AlertDialog(
+            onDismissRequest = { pendingColorRemoval = null },
+            containerColor = Card,
+            title = { Text("Remove custom color?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (rgb != null) {
+                        Box(
+                            Modifier.size(34.dp).clip(CircleShape)
+                                .background(Color(0xFF000000.toInt() or (rgb and 0xFFFFFF)))
+                                .border(1.dp, Line, CircleShape)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    Text(
+                        "Remove this color from the ${if (request.highlighter) "highlighter" else "pen"} palette?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Muted,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    removeCustomColor(request.highlighter, request.index)
+                    pendingColorRemoval = null
+                }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingColorRemoval = null }) { Text("Cancel") }
+            },
         )
     }
 }
@@ -668,6 +745,7 @@ private fun EditorToolbar(
     selectedColorIndex: Int,
     onSelectColor: (Int) -> Unit,
     onAddCustomColor: () -> Unit,
+    onRemoveCustomColor: (Int) -> Unit,
     selectedSizeIndex: Int,
     onSelectSize: (Int) -> Unit,
     canUndo: Boolean,
@@ -715,11 +793,13 @@ private fun EditorToolbar(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            val builtinCount = if (selectedTool == Tool.HIGHLIGHTER) HIGHLIGHT_COLORS.size else PEN_COLORS.size
                             paletteColors.forEachIndexed { index, rgb ->
                                 ColorSwatch(
                                     rgb = rgb,
                                     selected = index == selectedColorIndex,
                                     onClick = { onSelectColor(index) },
+                                    onLongClick = if (index >= builtinCount) ({ onRemoveCustomColor(index) }) else null,
                                 )
                             }
                             CustomColorButton(onClick = onAddCustomColor)
@@ -825,6 +905,8 @@ private fun CustomColorButton(onClick: () -> Unit) {
 @Composable
 private fun ColorPickerDialog(
     initialColor: Int,
+    savedColors: List<Int>,
+    onRemoveSavedColor: (Int) -> Unit,
     onDismiss: () -> Unit,
     onApply: (Int) -> Unit,
 ) {
@@ -839,6 +921,11 @@ private fun ColorPickerDialog(
         sat = newSat.coerceIn(0f, 1f)
         value = newValue.coerceIn(0f, 1f)
         if (updateHex) hexText = formatHexColor(hsvToRgbInt(hue, sat, value))
+    }
+
+    fun loadColor(rgb: Int) {
+        val hsv = rgbToHsv(rgb)
+        applyHsv(hsv[0], hsv[1], hsv[2])
     }
 
     val currentRgb = hsvToRgbInt(hue, sat, value)
@@ -962,6 +1049,46 @@ private fun ColorPickerDialog(
                     )
                 }
 
+                if (savedColors.isNotEmpty()) {
+                    Spacer(Modifier.height(14.dp))
+                    Text("Saved custom colors", style = MaterialTheme.typography.labelMedium, color = Muted)
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        savedColors.forEach { rgb ->
+                            val saved = Color(0xFF000000.toInt() or (rgb and 0xFFFFFF))
+                            Box(Modifier.size(36.dp)) {
+                                Box(
+                                    Modifier.size(30.dp).align(Alignment.Center).clip(CircleShape)
+                                        .background(saved)
+                                        .border(
+                                            if (rgb == currentRgb) 2.dp else 1.dp,
+                                            if (rgb == currentRgb) Vermilion else Color(0x33000000),
+                                            CircleShape,
+                                        )
+                                        .clickable { loadColor(rgb) }
+                                )
+                                Box(
+                                    Modifier.size(17.dp).align(Alignment.TopEnd).clip(CircleShape)
+                                        .background(Ink)
+                                        .clickable { onRemoveSavedColor(rgb) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Close,
+                                        contentDescription = "Remove saved color",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(11.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onDismiss) { Text("Cancel", color = Muted) }
@@ -977,13 +1104,24 @@ private fun ColorPickerDialog(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ColorSwatch(rgb: Int, selected: Boolean, onClick: () -> Unit) {
+private fun ColorSwatch(
+    rgb: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
     val color = Color(0xFF000000.toInt() or rgb)
+    val gesture = if (onLongClick != null) {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.clickable(onClick = onClick)
+    }
     Box(
         Modifier.size(31.dp).clip(CircleShape)
             .background(if (selected) VermilionSoft else Color.Transparent)
-            .clickable(onClick = onClick),
+            .then(gesture),
         contentAlignment = Alignment.Center,
     ) {
         Box(

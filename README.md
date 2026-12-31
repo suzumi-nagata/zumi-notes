@@ -32,7 +32,7 @@ Version 0.1.0 — an early but working prototype. Built and exercised on an Andr
 - **Page-break indicators** (on by default): a dashed seam and a `PAGE n` pill mark every hidden boundary between PDF pages. They are a UI overlay only — never saved into the PDF, never printed. The toggle lives in the top bar and the ⋮ menu.
 - **Tools** in one bottom toolbar: Pen, Highlighter, Underline, Strikeout, Squiggly (wavy underline), Eraser, Select.
   - Pen, Underline, Strikeout and Squiggly share 8 colors and 3 line widths; Highlighter has 5 colors and 3 thicknesses.
-  - **Custom colors:** the rainbow swatch at the end of the palette opens an HSV picker (saturation/value square, hue strip and hex field). Up to 4 recent custom colors are appended to the pen or highlighter palette and remembered between sessions.
+  - **Custom colors:** the rainbow swatch at the end of the palette opens an HSV picker (saturation/value square, hue strip and hex field). Up to 8 recent custom colors are appended to the pen or highlighter palette and remembered between sessions. Remove one by long-pressing its swatch in the toolbar, or via the × on the **Saved custom colors** row inside the picker (tapping a saved swatch there loads it into the picker).
   - Eraser removes whole strokes/objects as you drag over them.
   - Select: draw a freehand **lasso** around items to select them; drag inside the selection to move it, Delete removes it. Selection groups segments that share a logical stroke id, even across a page seam.
   - Undo / Redo (up to 60 steps) for strokes, erases, moves and deletes.
